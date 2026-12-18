@@ -7,7 +7,7 @@ usage() {
 Usage: scripts/package.sh [VERSION] [REF]
 
 Example:
-  scripts/package.sh 0.1.0 v0.1.0
+  scripts/package.sh 0.2.0 v0.2.0
 
 Writes dist/delegation-<VERSION>.tar.gz from REF (default: HEAD) using git archive.
 Uncommitted working tree changes are not included.
@@ -18,7 +18,7 @@ case "${1:-}" in
   -h|--help) usage; exit 0 ;;
 esac
 
-VERSION=${1:-0.1.0}
+VERSION=${1:-0.2.0}
 REF=${2:-HEAD}
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 OUT="$ROOT/dist/delegation-$VERSION.tar.gz"

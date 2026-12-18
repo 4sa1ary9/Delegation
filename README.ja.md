@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
-    <img alt="Delegation：Ghostty の中でタスクを別の対話型 Agent に委譲する" src=".github/assets/banner-light.svg" width="100%">
+    <img alt="Delegation · Ghostty と Herdr TUI で開発タスクを委任" src=".github/assets/banner-light.svg" width="100%">
   </picture>
 </p>
 
@@ -10,6 +10,7 @@
   <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
   <img alt="Ghostty" src="https://img.shields.io/badge/Ghostty-111111?style=flat-square">
+  <a href="#herdr-tui"><img alt="Herdr TUI" src="https://img.shields.io/badge/Herdr-TUI-087F78?style=flat-square"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
 
@@ -19,6 +20,8 @@
 
 <p align="center">
   <a href="#ダウンロードとインストール">ダウンロードとインストール</a> ·
+  <a href="#herdr-tui">Herdr TUI</a> ·
+  <a href="CHANGELOG.md">変更履歴</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
   <a href="#実際の使い方">実際の使い方</a> ·
   <a href="#続行と引き継ぎ">続行と引き継ぎ</a> ·
@@ -29,7 +32,7 @@
 
 ---
 
-Delegation は macOS 向けのマルチ Agent 委譲ツールです。既に開いている Ghostty の中で Codex CLI、Claude Code、OpenCode、Antigravity のネイティブな対話型 CLI セッションを起動し、最終回答と質問をリード側のアシスタントに返します。ネイティブな履歴、Vibe Island の監視、人手による引き継ぎはそのまま残ります。
+**Delegation** はコーディング作業を別のアシスタントに依頼するためのツールです。Codex、Claude Code、OpenCode、Antigravity が実際のターミナルで動作し、質問と回答が依頼元に戻ります。元のセッションにも直接アクセスできます。
 
 たとえば Claude Code に実装を任せ、Codex に差分をレビューしてもらえます。必要なときはいつでもタブを開き、自分で操作を引き継げます。
 
@@ -40,14 +43,14 @@ Delegation は macOS 向けのマルチ Agent 委譲ツールです。既に開�
 
 | 配布形態 | 必要条件 | 入手方法 |
 | :-- | :-- | :-- |
-| **Release の tar.gz** | macOS、Ghostty、Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
+| **Release の tar.gz** | macOS、Ghostty または Herdr TUI、Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
 | **Git クローン** | 上記に加えて Git | `git clone https://github.com/4sa1ary9/Deleggation.git` |
 
 開始前に確認してください：
 
-- Ghostty がインストールされ、一度以上起動している。
+- 既定は [Ghostty](https://ghostty.org/) です。[Herdr TUI](https://herdr.dev/tui/) だけでも利用できます。事前に起動してください。
 - `python3 --version` が 3.10 以上。
-- 使う CLI（`codex`、`claude`、`opencode` v2、`agy`）がインストール・ログイン済みで、Ghostty のシェルの `PATH` から実行できる。
+- 使う CLI（`codex`、`claude`、`opencode` v2、`agy`）がインストール・ログイン済みで、利用するターミナル のシェルの `PATH` から実行できる。
 - `~/.local/bin` が `PATH` に含まれている。含まれていない場合は、次の行を `~/.zshrc` に追加してターミナルを開き直します：
 
   ```bash
@@ -56,12 +59,12 @@ Delegation は macOS 向けのマルチ Agent 委譲ツールです。既に開�
 
 ### インストール
 
-[Releases](https://github.com/4sa1ary9/Deleggation/releases) の Assets からダウンロードします。未公開の場合は下の Git 手順を使ってください。0.1.0 の例です。
+[Releases](https://github.com/4sa1ary9/Deleggation/releases) の Assets からダウンロードします。未公開の場合は下の Git 手順を使ってください。0.2.0 の例です。
 
 ```bash
 mkdir -p "$HOME/.skills"
-tar -xzf "$HOME/Downloads/delegation-0.1.0.tar.gz" -C "$HOME/.skills"
-"$HOME/.skills/delegation-0.1.0/scripts/install.sh"
+tar -xzf "$HOME/Downloads/delegation-0.2.0.tar.gz" -C "$HOME/.skills"
+"$HOME/.skills/delegation-0.2.0/scripts/install.sh"
 ```
 
 **Git クローン**：
@@ -92,9 +95,9 @@ cd Deleggation
 - **Release の tar.gz**：旧バージョンのアンインストーラーを実行してから、新しいバージョンを展開してインストールします：
 
   ```bash
-  ~/.skills/delegation-0.1.0/scripts/uninstall.sh
-  # delegation-<新版本>.tar.gz を ~/.skills に展開した後
-  ~/.skills/delegation-<新版本>/scripts/install.sh
+  ~/.skills/delegation/scripts/uninstall.sh
+  # 展開した新しいバージョンのディレクトリから次の行を実行します
+  ./scripts/install.sh --with-skill-links
   ```
 
 アップグレードで置き換えるのはシンボリックリンクだけです。`~/.local/state/` のセッション追跡状態は保持されます。
@@ -111,7 +114,7 @@ cd Deleggation
 for w in codex claude opencode agy; do "$w-worker" --list --limit 1; done
 ```
 
-タスクを起動します。worker は Ghostty の新しいタブ（ウィンドウがなければ新しいウィンドウ）でネイティブ CLI を動かし、セッション ID をすぐに stderr へ出して、そのターンの終了を待ちます：
+プロジェクトのディレクトリで実行します。worker が元のセッション ID を標準エラー出力に表示し、応答を待ちます。
 
 ```bash
 codex-worker --scene plan "$PWD" "セッション検索の実装案を 2 つ挙げ、コストを比較する"
@@ -129,6 +132,19 @@ TASK
 - 待機中は約 1 分ごとに経過時間と直近のツール名を stderr に出力し、stdout の最終行に `SESSION_ID=...` を残します。
 - 既定のタイムアウトは 1800 秒です（`--timeout` で変更）。タイムアウトしても元のプロセスは終了しないので、案内に従って `--watch` または `--wait` で続行します。
 - すべての引数は `*-worker --help` で確認できます。入口ごとのモデルと権限の指定は[ドキュメント](#ドキュメント)を参照してください。
+
+## Herdr TUI
+
+`herdr` を起動したまま、任意のターミナルからプロジェクト内で次のコマンドを実行します。[Herdr TUI のソケット API](https://herdr.dev/tui/docs/socket-api/) を使用し、0.9.5 でテストしています。Herdr.app と hc は不要です。
+
+```bash
+codex-worker --terminal herdr --scene review "$PWD" "変更による不具合を確認してください"
+```
+
+- Git リポジトリ内のサブディレクトリと worktree は同じワークスペースを使います。タスクごとに CLI、シーン、ディレクトリ名を付けたタブを開きます。Git 外では実パスでまとめます。
+- `HERDR_PANE_ID` はペインの位置、`SESSION_ID` は会話の再開に使います。実行中の会話は元の端末で続きます。`--new-window` は Ghostty 専用です。
+- `--watch` や `--status` が `BLOCKED` を返した場合は元のペインを確認します。`NEEDS_INPUT` のときだけ ID を指定して回答してください。端末の状態だけでは完了を判定しません。
+- 新規セッションの既定は Ghostty です。`DELEGATION_TERMINAL=herdr` を設定するか、`~/.config/delegation/terminal` に `herdr` と書きます。`--terminal` が優先されます。接続に失敗した場合は別の端末で再実行しません。
 
 ## 実際の使い方
 
@@ -156,7 +172,7 @@ opencode-worker --scene research "$PWD" "ローカルのバージョンと公式
 - **案の比較**：同じ要件を別々のツールに渡して独立に `plan` させ、食い違いをリード側で確かめます。
 - **実装と独立レビュー**：1 つの worker が `work` を終えたら、別のツールで `review` し、必要なら番号付きで 1 回だけ再確認します。
 - **読み取り専用の調査**：`opencode-worker --scene research` でバージョンや実装を調べ、再確認できる出典を求めます。
-- **人手による引き継ぎ**：セッションもタブも目の前にあるので、Ghostty でそのまま続けられます。worker は保存したセッションメタデータから再開します。
+- **手動操作**。元のタブで進捗を確認します。直接回答した後は `--status` で確認し、二重送信を防いでください。
 
 新規の読み取り専用シーンでは、Codex は既定で read-only、Claude は plan になります。他の CLI は元の権限のまま、タスク説明で動作を制限します。シーン実行の前後で Git HEAD、変更済み・未追跡ファイルの状態・サイズ・更新時刻を比較します。レビューには変更ファイル一覧を添え、100 件を超える場合は完全な一覧を確認するよう案内します。読み取り専用中の変更は人手の編集や別プロセスによる場合があります。Git 管理外では検査を省略し、ディレクトリ全体を再帰的に走査しません。無視されたファイル、外部状態、検査前に元へ戻した変更は検出できません。
 
@@ -182,7 +198,7 @@ claude-worker --last "$PWD" "境界ケースをもう 1 つ補う"
 
 | 終了コード | 意味と次の行動 |
 | :-- | :-- |
-| 0 | STATUS を確認：RUNNING、COMPLETE、REPLIED、監視が返す NEEDS_INPUT / MESSAGE |
+| 0 | STATUS を確認：BLOCKED / RUNNING、COMPLETE、REPLIED、監視が返す NEEDS_INPUT / MESSAGE |
 | 1 | 実行失敗、中断、回答未確認、または QUOTA。上限はユーザーに伝え、同じセッション・設定で 5 分間は再試行しない |
 | 2 | 引数、ディレクトリ、シーンのラウンド数、セッションが条件を満たさない |
 | 3 | CHANGED。まず作業ツリーの変化を確認する |
@@ -195,7 +211,7 @@ claude-worker --last "$PWD" "境界ケースをもう 1 つ補う"
 
 ### システムと CLI の権限
 
-Delegation は `osascript` で Ghostty を操作します。タブやウィンドウを開く、タイトルを設定する、ターミナルへテキストとキーを入力する、前面プロセスを確認する、アイドルのタブを閉じる、といった操作です。macOS が現在のターミナルホストによる Ghostty の制御許可を求めるので、許可してください。後から「システム設定 → プライバシーとセキュリティ → オートメーション」で変更できます。作業ディレクトリや CLI のデータが「書類」「デスクトップ」など保護された場所にある場合、ファイルアクセスの許可も求められることがあります。Delegation はアクセシビリティや画面収録を使わず、画面の内容も読みません。
+Ghostty は macOS のオートメーションを利用し、初回に許可を求めることがあります。Herdr TUI はローカルの Unix ソケットを利用します。端末を操作できるため、ソケットは公開しないでください。いずれも既存の CLI アカウントを使用します。
 
 各 worker は対応する CLI 自身の権限モデルを引き継ぎます：
 
@@ -218,24 +234,24 @@ Delegation は `osascript` で Ghostty を操作します。タブやウィン�
 
 ## 制限
 
-- **macOS と Ghostty のみ。** Ghostty の AppleScript ターミナル API、`osascript`、`zsh`、macOS 上の CLI データ配置に依存します。Linux デスクトップやローカルの tmux 専用構成には対応しません。リモートホストについては [SSH ガイド](guides/remote.md) を参照してください。
+- **macOS 用**。zsh および各 CLI の macOS 用データディレクトリを使用します。リモート環境は [SSH ガイド](guides/remote.md) を参照してください。
 - **CLI のローカル形式に追従。** 新規セッションの識別、履歴一覧、質問解析は各 CLI の JSONL/SQLite/ログ形式を読みます。CLI の更新で形式が変わると worker の更新が必要になる場合があります。`--list` は CLI が既に持っているローカルデータだけを反映します。
-- **対話型ターミナルに依存。** CLI は Ghostty のシェルの `PATH` から使え、ログイン済みである必要があります。初回起動は CLI の承認、Hook、ディレクトリ信頼の確認、権限ダイアログで止まることがあり、ユーザーが Ghostty のタブで対応します。タイムアウトや中断で元のプロセスを終了せず、タブの自動回収も保証しません。
-- **常駐サービスなし。** `--watch` と `--wait` はフォアグラウンドプロセスで、終了後は付け直せます。プッシュ通知はなく、バックグラウンドで引き継ぎも行いません。各セッションが追うのは直近の委譲だけで、実行中のセッションの権限やモデルは自動で切り替えられません。`--last` は worker 管理下のセッションだけを対象とし、`review` は最大 2 ラウンドです。
+- **対話型ターミナルに依存。** CLI は ターミナル のシェルの `PATH` から使え、ログイン済みである必要があります。初回起動は CLI の承認、Hook、ディレクトリ信頼の確認、権限ダイアログで止まることがあり、ユーザーが ターミナル のタブで対応します。タイムアウトや中断で元のプロセスを終了せず、タブの自動回収も保証しません。
+- **監視**。`--watch` は一度に一件のイベントまたは結果を返します。イベントの後は再実行し、中断後は `--status` で確認します。対象は直近の依頼だけです。
 - **読み取り専用と検査はセキュリティ境界ではありません。** Git 検査は作業ディレクトリの状態メタデータを比較するだけで、同時編集、別プロセス、変更を元に戻す操作で回避され得ます。無視されたファイル、サブモジュールの外部状態、作業ディレクトリ外の変化は対象外です。OpenCode と Antigravity の読み取り専用は主にタスク説明に依存します。結果はリード側で検証してください。
 - **質問と回答の扱いには限界。** 解析できる質問形式のみを扱います。正確に選べない複数フォーム、期限切れの質問、pid やタブの識別不一致、回答未確認では停止し、元のタブを確認するよう求めます。むやみに再送しないでください。
 - **並列書き込みはディレクトリを分ける。** 同じ作業ディレクトリで複数の書き込み worker を動かすと互いに上書きする可能性があります。並列の書き込みは別々の作業ディレクトリで行ってください。
 
 ## パッケージとリリース
 
-リリース対象のコミットで以下を実行します。コミット済みのファイルだけが `dist/delegation-0.1.0.tar.gz` に含まれます。
+リリース対象のコミットで以下を実行します。コミット済みのファイルだけが `dist/delegation-0.2.0.tar.gz` に含まれます。
 
 ```bash
 python3 -B -m unittest discover -s tests
-./scripts/package.sh 0.1.0 HEAD
+./scripts/package.sh 0.2.0 HEAD
 ```
 
-`v0.1.0` のようなタグをプッシュすると、[リリースワークフロー](.github/workflows/release.yml) が macOS でアーカイブを作成し、展開した内容をテストします。成功すると添付ファイル付きの下書きが作成されます。内容を確認してから公開してください。
+`v0.2.0` のようなタグをプッシュすると、[リリースワークフロー](.github/workflows/release.yml) が macOS でアーカイブを作成し、展開した内容をテストします。成功すると添付ファイル付きの下書きが作成されます。内容を確認してから公開してください。
 
 ## ドキュメント
 

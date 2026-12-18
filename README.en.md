@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
-    <img alt="Delegation: hand off tasks to another interactive agent in Ghostty" src=".github/assets/banner-light.svg" width="100%">
+    <img alt="Delegation · Interactive CLI workers for Ghostty and Herdr TUI" src=".github/assets/banner-light.svg" width="100%">
   </picture>
 </p>
 
@@ -10,6 +10,7 @@
   <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
   <img alt="Ghostty" src="https://img.shields.io/badge/Ghostty-111111?style=flat-square">
+  <a href="#herdr-tui"><img alt="Herdr TUI" src="https://img.shields.io/badge/Herdr-TUI-087F78?style=flat-square"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
 
@@ -19,6 +20,8 @@
 
 <p align="center">
   <a href="#download--install">Download &amp; install</a> ·
+  <a href="#herdr-tui">Herdr TUI</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#real-world-scenarios">Scenarios</a> ·
   <a href="#continue--take-over">Continue &amp; take over</a> ·
@@ -29,7 +32,7 @@
 
 ---
 
-Delegation is a multi-agent delegation toolkit for macOS. It launches the native interactive CLI of Codex, Claude Code, OpenCode or Antigravity inside your existing Ghostty instance, returns the final answer and questions to the lead assistant, and keeps native session history, Vibe Island monitoring and manual takeover intact.
+**Delegation** lets one coding assistant hand work to another. Codex, Claude Code, OpenCode and Antigravity run in real terminals. The caller receives questions and results, and you can take over the original session.
 
 Ask Claude Code to implement a feature, then have Codex review the diff. Open either tab at any time to inspect the session or take over.
 
@@ -40,14 +43,14 @@ Ask Claude Code to implement a feature, then have Codex review the diff. Open ei
 
 | Distribution | Requirements | Get it |
 | :-- | :-- | :-- |
-| **Release tarball** | macOS, Ghostty, Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
+| **Release tarball** | macOS, Ghostty or Herdr TUI, Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
 | **Git clone** | Same as above, plus Git | `git clone https://github.com/4sa1ary9/Deleggation.git` |
 
 Before you start:
 
-- Ghostty is installed and has been launched at least once.
+- [Ghostty](https://ghostty.org/) is the default. You can also use [Herdr TUI](https://herdr.dev/tui/) alone. Start it before dispatching.
 - `python3 --version` reports 3.10 or later.
-- The CLI you want to use (`codex`, `claude`, `opencode` v2 or `agy`) is installed, signed in, and available on `PATH` in Ghostty's shell.
+- The CLI you want to use (`codex`, `claude`, `opencode` v2 or `agy`) is installed, signed in, and available on `PATH` in the terminal's shell.
 - `~/.local/bin` is on `PATH`. If not, add this line to `~/.zshrc` and open a new terminal:
 
   ```bash
@@ -56,12 +59,12 @@ Before you start:
 
 ### Install
 
-Download the archive from [Releases](https://github.com/4sa1ary9/Deleggation/releases) → Assets. Use the Git instructions below if there are no releases yet. Example for 0.1.0
+Download the archive from [Releases](https://github.com/4sa1ary9/Deleggation/releases) → Assets. Use the Git instructions below if there are no releases yet. Example for 0.2.0
 
 ```bash
 mkdir -p "$HOME/.skills"
-tar -xzf "$HOME/Downloads/delegation-0.1.0.tar.gz" -C "$HOME/.skills"
-"$HOME/.skills/delegation-0.1.0/scripts/install.sh"
+tar -xzf "$HOME/Downloads/delegation-0.2.0.tar.gz" -C "$HOME/.skills"
+"$HOME/.skills/delegation-0.2.0/scripts/install.sh"
 ```
 
 **Git clone**:
@@ -92,9 +95,9 @@ The installer checks for conflicting links before installation. Inspect existing
 - **Release tarball**: uninstall with the old version, then extract and install the new one:
 
   ```bash
-  ~/.skills/delegation-0.1.0/scripts/uninstall.sh
-  # after extracting delegation-<new-version>.tar.gz into ~/.skills
-  ~/.skills/delegation-<new-version>/scripts/install.sh
+  ~/.skills/delegation/scripts/uninstall.sh
+  # Run the next line from the newly extracted directory
+  ./scripts/install.sh --with-skill-links
   ```
 
 Upgrading only replaces symlinks; worker state under `~/.local/state/` is preserved.
@@ -111,7 +114,7 @@ Check that the commands are installed:
 for w in codex claude opencode agy; do "$w-worker" --list --limit 1; done
 ```
 
-Start a task. The worker opens a new Ghostty tab (or a new window when none exists), runs the native CLI there, prints the session ID to stderr immediately, and waits for the turn to finish:
+Run this from the project folder. The worker prints the native session ID to stderr and waits for the turn.
 
 ```bash
 codex-worker --scene plan "$PWD" "Propose two approaches for session search and compare their cost"
@@ -129,6 +132,19 @@ TASK
 - While waiting, stderr reports elapsed time and the latest tool about once a minute; the last line of stdout keeps `SESSION_ID=...`.
 - The default timeout is 1800 seconds (`--timeout` changes it). A timeout does not kill the original process; continue with `--watch` or `--wait` as suggested.
 - Run `*-worker --help` for all flags; see [Docs](#docs) for per-worker model and permission options.
+
+## Herdr TUI
+
+Start `herdr` and leave it running. From any terminal, run the following in your repository. Uses the [Herdr TUI socket API](https://herdr.dev/tui/docs/socket-api/), tested on 0.9.5. No desktop app or hc required.
+
+```bash
+codex-worker --terminal herdr --scene review "$PWD" "Review the diff for regressions"
+```
+
+- Subdirectories and worktrees in a Git repository share a workspace. Each task opens a tab labeled with the CLI, scene and folder. Outside Git, the resolved directory identifies the project.
+- Use `HERDR_PANE_ID` to find the pane and `SESSION_ID` to resume the native conversation. Live sessions stay in their original terminal. `--new-window` is Ghostty-only.
+- If `--watch` or `--status` returns `BLOCKED`, inspect the original pane. Reply by ID only for `NEEDS_INPUT`. Terminal status alone cannot confirm completion.
+- New sessions default to Ghostty. Set `DELEGATION_TERMINAL=herdr` or put `herdr` in `~/.config/delegation/terminal`. The explicit `--terminal` flag wins. A connection error never redirects a task to another terminal.
 
 ## Real-world scenarios
 
@@ -156,7 +172,7 @@ opencode-worker --scene research "$PWD" "Compare local versions and official doc
 - **Compare plans**: give the same raw requirements to different tools for independent `plan` runs, then verify the disagreements yourself.
 - **Implement, then independently review**: one worker runs `work`, then another tool runs `review`, with one numbered recheck if needed.
 - **Read-only research**: use `opencode-worker --scene research` for version and implementation checks and require verifiable sources.
-- **Manual takeover**: sessions and tabs are right in front of you; continue directly in Ghostty. Workers resume from saved session metadata.
+- **Manual takeover**. Open the original tab and inspect progress. Check `--status` after a manual reply to avoid sending it twice.
 
 New read-only scenes default Codex to read-only and Claude to plan. Other CLIs keep their own permissions and rely on prompt instructions. Each scene compares Git HEAD, modified and untracked file state, size and mtime before and after the run. Review tasks include the changed-file list and tell the reviewer to inspect the full list when it exceeds 100 entries. Changes during a read-only run may come from manual edits or other processes. Outside Git the check is skipped, and it never recursively scans the whole directory. It cannot cover ignored files, external state, or edits reverted before the check.
 
@@ -182,7 +198,7 @@ claude-worker --last "$PWD" "Add one more edge case"
 
 | Exit code | Meaning and next step |
 | :-- | :-- |
-| 0 | Inspect STATUS: RUNNING, COMPLETE, REPLIED, or NEEDS_INPUT / MESSAGE from watch |
+| 0 | Inspect STATUS: BLOCKED / RUNNING, COMPLETE, REPLIED, or NEEDS_INPUT / MESSAGE from watch |
 | 1 | Execution failed, interrupted, reply unconfirmed, or QUOTA. Report quota limits to the user; do not retry the same session and settings for five minutes |
 | 2 | Invalid arguments, directory, scene round or session |
 | 3 | CHANGED; inspect working-tree changes first |
@@ -195,7 +211,7 @@ claude-worker --last "$PWD" "Add one more edge case"
 
 ### System and CLI permissions
 
-Delegation drives Ghostty through `osascript`: opening a tab or window, naming tabs, typing text and keys into a terminal, verifying the foreground process, and closing an idle terminal. macOS asks whether the current terminal host may control Ghostty; allow it. You can change this later under System Settings → Privacy & Security → Automation. If the working directory or CLI data lives in protected locations such as Documents or Desktop, macOS may also ask for file access. Delegation does not use Accessibility or Screen Recording and never reads the screen.
+Ghostty uses macOS Automation and may prompt for permission. Herdr TUI uses a local Unix socket. Access to this socket allows terminal control. Keep it private. Both backends use your existing CLI accounts.
 
 Each worker inherits its CLI's own permission model:
 
@@ -218,24 +234,24 @@ CLI flags control permissions. Read-only scenes in OpenCode and Antigravity rely
 
 ## Limitations
 
-- **macOS and Ghostty only.** It relies on Ghostty's AppleScript terminal API, `osascript`, `zsh` and macOS CLI data locations. Linux desktops and local tmux-only setups are not supported. See the [SSH guide](guides/remote.md) for remote hosts.
+- **macOS host**. Requires zsh and native macOS CLI storage paths. See the [SSH guide](guides/remote.md) for remote hosts.
 - **Tied to local CLI formats.** New-session discovery, history listing and question parsing read each CLI's JSONL/SQLite/log formats; CLI upgrades that change those formats may require worker updates. `--list` only reflects local data the CLI already has.
-- **Depends on an interactive terminal.** The CLI must be available on Ghostty's shell `PATH` and already signed in. Startup may block on CLI approval prompts, hooks, directory-trust prompts or permission dialogs that the user must handle in the Ghostty tab. Timeouts and interruptions do not kill the original process and do not guarantee tab cleanup.
-- **No daemon.** `--watch` and `--wait` are foreground processes and can be reattached after exiting; there are no push notifications and no background takeover. Each session tracks only its latest delegation; live sessions cannot change permissions or models automatically; `--last` only sees worker-managed sessions; `review` allows at most two rounds.
+- **Depends on an interactive terminal.** The CLI must be available on the terminal's shell `PATH` and already signed in. Startup may block on CLI approval prompts, hooks, directory-trust prompts or permission dialogs that the user must handle in the the terminal tab. Timeouts and interruptions do not kill the original process and do not guarantee tab cleanup.
+- **Watching**. Each `--watch` returns one event or the current result. Start it again after an event and reconcile with `--status` after interruptions. Only the latest delegated turn is tracked.
 - **Read-only checks are not a security boundary.** Git checks compare working-directory status metadata and can be defeated by concurrent edits, other processes, or edit-then-revert; they do not cover ignored files, external states or changes outside the working directory. For OpenCode and Antigravity, read-only behavior relies mainly on task instructions. The lead must verify results.
 - **Question and reply handling has edges.** Only parseable question forms are handled. Multiple forms that cannot be selected precisely, stale questions, process/tab identity mismatches or unconfirmed replies stop the command; inspect the original tab and never blindly resend.
 - **Isolate parallel writers.** Multiple workers writing in the same working directory can overwrite each other; run parallel writers in separate working directories.
 
 ## Packaging & releases
 
-Run these commands on the release commit. Only committed files are packaged in `dist/delegation-0.1.0.tar.gz`.
+Run these commands on the release commit. Only committed files are packaged in `dist/delegation-0.2.0.tar.gz`.
 
 ```bash
 python3 -B -m unittest discover -s tests
-./scripts/package.sh 0.1.0 HEAD
+./scripts/package.sh 0.2.0 HEAD
 ```
 
-Pushing a version tag such as `v0.1.0` triggers the [release workflow](.github/workflows/release.yml) on macOS. It tests the extracted package and prepares a draft GitHub Release with the archive attached. Review the notes and asset before publishing.
+Pushing a version tag such as `v0.2.0` triggers the [release workflow](.github/workflows/release.yml) on macOS. It tests the extracted package and prepares a draft GitHub Release with the archive attached. Review the notes and asset before publishing.
 
 ## Docs
 

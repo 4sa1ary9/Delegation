@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
-    <img alt="Delegation：在 Ghostty 里把任务交给另一个交互式 Agent" src=".github/assets/banner-light.svg" width="100%">
+    <img alt="Delegation · 在 Ghostty 和 Herdr TUI 中委派编程任务" src=".github/assets/banner-light.svg" width="100%">
   </picture>
 </p>
 
@@ -10,6 +10,7 @@
   <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
   <img alt="Ghostty" src="https://img.shields.io/badge/Ghostty-111111?style=flat-square">
+  <a href="#herdr-tui"><img alt="Herdr TUI" src="https://img.shields.io/badge/Herdr-TUI-087F78?style=flat-square"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
 
@@ -19,6 +20,8 @@
 
 <p align="center">
   <a href="#下载与安装">下载与安装</a> ·
+  <a href="#herdr-tui">Herdr TUI</a> ·
+  <a href="CHANGELOG.md">版本记录</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#实际场景">实际场景</a> ·
   <a href="#续接与接管">续接与接管</a> ·
@@ -29,7 +32,7 @@
 
 ---
 
-Delegation 是一套运行在 macOS 上的多 Agent 委派工具。它在已打开的 Ghostty 中启动 Codex CLI、Claude Code、OpenCode 或 Antigravity 的原生交互式会话，把最终回复和提问交回主助手，同时保留原生历史、Vibe Island 监测和人工接管。
+**Delegation** 让一个编程助手把任务交给另一个。Codex、Claude Code、OpenCode 和 Antigravity 都在真实终端里运行。主助手可以收取问题和最终答复，你也能随时打开原会话。
 
 例如，让 Claude Code 实现一个功能，再请 Codex 审查同一份改动。你随时可以打开对应的标签页，查看过程或直接接手。
 
@@ -40,14 +43,14 @@ Delegation 是一套运行在 macOS 上的多 Agent 委派工具。它在已打�
 
 | 方式 | 要求 | 获取 |
 | :-- | :-- | :-- |
-| **Release 压缩包** | macOS、Ghostty、Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
+| **Release 压缩包** | macOS、Ghostty 或 Herdr TUI、Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
 | **Git 克隆** | 同上，另需 Git | `git clone https://github.com/4sa1ary9/Deleggation.git` |
 
 开始前确认：
 
-- 已安装 Ghostty，并至少启动过一次。
+- 默认使用 [Ghostty](https://ghostty.org/)。也可以只安装 [Herdr TUI](https://herdr.dev/tui/) 并启动服务，详见下方说明。
 - 终端里的 `python3 --version` 为 3.10 或更高。
-- 要用的 CLI（`codex`、`claude`、`opencode` v2、`agy`）已安装并完成登录，在 Ghostty 的 shell `PATH` 中可用。
+- 要用的 CLI（`codex`、`claude`、`opencode` v2、`agy`）已安装并完成登录，在 所选终端 的 shell `PATH` 中可用。
 - `~/.local/bin` 已加入 `PATH`；还没有的话，把下面一行加入 `~/.zshrc` 后重开终端：
 
   ```bash
@@ -56,12 +59,12 @@ Delegation 是一套运行在 macOS 上的多 Agent 委派工具。它在已打�
 
 ### 安装
 
-从 [Releases](https://github.com/4sa1ary9/Deleggation/releases) 的 Assets 下载对应版本的压缩包。尚未发版时请用下方的 Git 安装方式。以下以 0.1.0 为例。
+从 [Releases](https://github.com/4sa1ary9/Deleggation/releases) 的 Assets 下载对应版本的压缩包。尚未发版时请用下方的 Git 安装方式。以下以 0.2.0 为例。
 
 ```bash
 mkdir -p "$HOME/.skills"
-tar -xzf "$HOME/Downloads/delegation-0.1.0.tar.gz" -C "$HOME/.skills"
-"$HOME/.skills/delegation-0.1.0/scripts/install.sh"
+tar -xzf "$HOME/Downloads/delegation-0.2.0.tar.gz" -C "$HOME/.skills"
+"$HOME/.skills/delegation-0.2.0/scripts/install.sh"
 ```
 
 **Git 克隆**：
@@ -92,9 +95,9 @@ cd Deleggation
 - **Release 压缩包**：先用旧版本的脚本卸载，再解压新版本并安装：
 
   ```bash
-  ~/.skills/delegation-0.1.0/scripts/uninstall.sh
-  # 下载并解压 delegation-<新版本>.tar.gz 到 ~/.skills 后
-  ~/.skills/delegation-<新版本>/scripts/install.sh
+  ~/.skills/delegation/scripts/uninstall.sh
+  # 在已解压的新版本目录中执行下一行
+  ./scripts/install.sh --with-skill-links
   ```
 
 升级只替换软链接，`~/.local/state/` 里的会话跟踪状态会保留。
@@ -111,7 +114,7 @@ cd Deleggation
 for w in codex claude opencode agy; do "$w-worker" --list --limit 1; done
 ```
 
-启动一个任务。worker 会在 Ghostty 新标签页（没有窗口时新开窗口）里运行原生 CLI，把会话 ID 立即写到 stderr，并等待本轮结束：
+在项目目录里运行下面的命令。启动后，worker 会把原生会话 ID 写到 stderr，随后等待本轮结束。
 
 ```bash
 codex-worker --scene plan "$PWD" "为会话检索提出两种实现，比较成本"
@@ -129,6 +132,19 @@ TASK
 - 等待期间约每分钟在 stderr 报告耗时和最近工具名；stdout 最后一行保留 `SESSION_ID=...`。
 - 默认最多等待 1800 秒（`--timeout` 可改）。超时不会终止原进程，按提示用 `--watch` 或 `--wait` 继续。
 - 运行 `*-worker --help` 查看全部参数；各入口的模型、权限选项见[文档](#文档)。
+
+## Herdr TUI
+
+先运行 `herdr`，让它保持运行。在项目目录里从任意终端执行以下命令。这里用的是 [Herdr TUI 的 Socket API](https://herdr.dev/tui/docs/socket-api/)，已在 0.9.5 上测试，无需安装 Herdr.app 或 hc。
+
+```bash
+codex-worker --terminal herdr --scene review "$PWD" "检查当前改动，列出回归风险"
+```
+
+- **一个项目一个工作区**。同一 Git 仓库的子目录和 worktree 复用同一 Workspace，各任务新建 Tab。非 Git 项目按实际路径分组。标签显示 CLI、场景和目录。
+- **终端和对话分开管理**。`HERDR_PANE_ID` 用来定位面板，`SESSION_ID` 用于续接原生对话。运行中的会话始终使用原终端。`--new-window` 仅适用于 Ghostty。
+- **需要人工查看时**，`--watch` 或 `--status` 可能返回 `BLOCKED`。先查看原面板。收到 `NEEDS_INPUT` 再按问题 ID 回复。Herdr 的状态不能证明任务已经完成。
+- 新会话默认使用 Ghostty。可设置 `DELEGATION_TERMINAL=herdr`，或在 `~/.config/delegation/terminal` 写入一行 `herdr`。单次 `--terminal` 优先。无法连接时不会改派到另一个终端。
 
 ## 实际场景
 
@@ -156,7 +172,7 @@ opencode-worker --scene research "$PWD" "对照本机版本和官方文档，调
 - **方案对照**：把同一份原始需求交给不同工具独立做 `plan`，再由主助手核实分歧。
 - **实现加独立审查**：一个 worker 做 `work`，完成后换另一个工具做 `review`，必要时按原编号复核一轮。
 - **只读调研**：用 `opencode-worker --scene research` 查证版本与实现，要求附可复查的来源。
-- **人工接管**：会话和标签页都在眼前，可直接在 Ghostty 里继续操作；worker 只按保存的会话元数据续接。
+- **人工接管**。打开原来的标签页，核对正在执行的操作。人工回答问题后，先用 `--status` 检查，避免重复发送。
 
 新开的只读场景默认给 Codex 设置 read-only，Claude 设置 plan。其他 CLI 沿用原权限，通过任务说明限制行为。场景运行前后对照 Git HEAD、已修改和未跟踪文件的状态、大小、修改时间；审查任务附带变更文件清单，超过 100 项时提示查看完整列表。只读期间的变化可能来自人工编辑或其他进程。Git 之外跳过检查，不递归扫描整个目录。检查无法覆盖被忽略文件、外部状态或先改后还原的操作。
 
@@ -182,7 +198,7 @@ claude-worker --last "$PWD" "补充一个边界情况"
 
 | 退出码 | 含义与下一步 |
 | :-- | :-- |
-| 0 | 按 STATUS 区分 RUNNING、COMPLETE、REPLIED 和监听返回的 NEEDS_INPUT、MESSAGE |
+| 0 | 按 STATUS 区分 BLOCKED / RUNNING、COMPLETE、REPLIED 和监听返回的 NEEDS_INPUT、MESSAGE |
 | 1 | 执行失败、中断、回复未确认或 QUOTA。遇到额度限制直接告知用户，同会话同配置暂停重试五分钟 |
 | 2 | 参数、目录、场景轮数或会话不符合要求 |
 | 3 | CHANGED，先核对工作区变化 |
@@ -195,7 +211,7 @@ claude-worker --last "$PWD" "补充一个边界情况"
 
 ### 系统与 CLI 权限
 
-Delegation 通过 `osascript` 驱动 Ghostty：打开标签页或窗口、设置标题、向终端输入文本和按键、核对前台进程并关闭空闲标签页。macOS 会询问是否允许当前终端宿主控制 Ghostty，按提示允许即可；之后可在「系统设置 → 隐私与安全性 → 自动化」中调整。若工作目录或 CLI 数据位于「文稿」「桌面」等受保护位置，还需要按系统提示授予文件访问权限。Delegation 不使用辅助功能、屏幕录制，也不读取屏幕内容。
+Ghostty 通过 macOS 自动化接口接收命令，首次使用可能要求授权。Herdr TUI 使用本机 Unix socket。能访问此 socket 的进程可以控制终端，请勿公开或转发它。两种方式都沿用所选 CLI 的账号和配置。
 
 各 worker 沿用对应 CLI 自己的权限模型：
 
@@ -218,24 +234,24 @@ Delegation 通过 `osascript` 驱动 Ghostty：打开标签页或窗口、设置
 
 ## 限制
 
-- **仅 macOS 与 Ghostty。** 依赖 Ghostty 的 AppleScript 终端接口、`osascript`、`zsh` 与 macOS 上的 CLI 数据位置；不支持 Linux 桌面或纯 tmux 本地模式。远程机器的用法见 [SSH 指南](guides/remote.md)。
+- **本机支持 macOS**。依赖 zsh 和各 CLI 在 macOS 的数据目录。远程环境见 [SSH 指南](guides/remote.md)。
 - **跟随 CLI 本机格式。** 新会话识别、历史列表和提问解析读取各 CLI 的 JSONL/SQLite/日志格式；CLI 升级改变格式后可能需要更新 worker。`--list` 只反映对应 CLI 已有的本机数据。
-- **依赖交互式终端。** CLI 必须在 Ghostty 的 shell `PATH` 中可用并已完成登录；首次启动可能被 CLI 的审批、Hook、信任目录提示或权限弹窗挡住，需要用户在 Ghostty 标签页里处理。worker 超时或中断不会杀死原进程，也不保证自动回收标签页。
-- **无常驻服务。** `--watch`、`--wait` 是前台进程，退出后可重新接上；没有推送通知，也不在后台替用户接管。每个会话只跟踪最近一次委派，活跃会话不能自动切换权限或模型；`--last` 只认 worker 管理过的会话；`review` 最多两轮。
+- **依赖交互式终端。** CLI 必须在 所选终端 的 shell `PATH` 中可用并已完成登录；首次启动可能被 CLI 的审批、Hook、信任目录提示或权限弹窗挡住，需要用户在 所选终端 标签页里处理。worker 超时或中断不会杀死原进程，也不保证自动回收标签页。
+- **监听时限**。每次 `--watch` 交付一个事件或本轮结果。主助手要主动续接监听，恢复后用 `--status` 补查。每个会话只追踪最近一轮。
 - **只读与检查不是安全边界。** Git 检查只对比工作目录的状态元数据，可能被并发编辑、其他进程或先改后还原绕过，也不覆盖被忽略文件、子模块外部状态或工作目录之外的变化；对 OpenCode 和 Antigravity，只读主要靠任务说明。结果需要主助手核实。
 - **问答接管有边界。** 只识别各 CLI 中可解析的提问形式；遇到多个无法精确选择的表单、过期问题、pid/标签身份不符或回复未确认时会停止，要求回原标签页核对，不要盲目重发。
 - **并行写入要隔离目录。** 同一工作目录同时运行多个会写文件的 worker 可能互相覆盖；只在独立工作目录并行写入。
 
 ## 打包与发版
 
-在准备发版的 Git 提交上运行以下命令。打包脚本只包含已提交的文件，输出到 `dist/delegation-0.1.0.tar.gz`。
+在准备发版的 Git 提交上运行以下命令。打包脚本只包含已提交的文件，输出到 `dist/delegation-0.2.0.tar.gz`。
 
 ```bash
 python3 -B -m unittest discover -s tests
-./scripts/package.sh 0.1.0 HEAD
+./scripts/package.sh 0.2.0 HEAD
 ```
 
-维护者推送 `v0.1.0` 这样的版本标签后，[发布工作流](.github/workflows/release.yml) 会在 macOS 上重新打包、解压并运行测试。全部通过后生成附带压缩包的 GitHub Release 草稿，维护者核对说明和附件后再公开。
+维护者推送 `v0.2.0` 这样的版本标签后，[发布工作流](.github/workflows/release.yml) 会在 macOS 上重新打包、解压并运行测试。全部通过后生成附带压缩包的 GitHub Release 草稿，维护者核对说明和附件后再公开。
 
 ## 文档
 

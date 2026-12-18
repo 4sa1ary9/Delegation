@@ -1,6 +1,4 @@
-"""Shared plumbing for the *-worker scripts. Each worker runs its agent interactively in a
-Ghostty tab, the way a person would, so the session lands in the agent's own history and in
-session monitors such as Vibe Island."""
+"""Shared lifecycle for interactive CLI workers in Ghostty and Herdr TUI."""
 
 import argparse
 import fcntl
@@ -20,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+import herdr_terminal as herdr
 from worker_scenes import audit, brief, snapshot
 
 # Workers are named <agent>-worker: the name gives the agent binary and the state directory.
@@ -99,6 +98,9 @@ def find_session_process(session_id: str, state: dict):
         fields = proc.stdout.strip().split(maxsplit=1)
         if len(fields) != 2 or Path(fields[1]).name != AGENT_BIN:
             return None
+        if "herdr" in state:
+            herdr.check_binding(state, session_id)
+            return pid, terminal
         # Ghostty reports the foreground process group leader, which may be the launcher shell.
         script = f"""with timeout of 5 seconds
     tell application "Ghostty"
@@ -217,7 +219,7 @@ end timeout
 
 
 def worker_parser(list_help: str, skills_help: str) -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=PROG, description=f"Run interactive {AGENT} CLI in the existing Ghostty instance.")
+    parser = argparse.ArgumentParser(prog=PROG, description=f"Run interactive {AGENT} CLI in Ghostty or Herdr TUI.")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--list", action="store_true", help=list_help)
     parser.add_argument("--limit", type=int, default=15, help="Max sessions for --list (default: 15)")
@@ -235,6 +237,7 @@ def worker_parser(list_help: str, skills_help: str) -> argparse.ArgumentParser:
 
 
 def parse_args(parser: argparse.ArgumentParser):
+    parser.add_argument("--terminal", choices=("ghostty", "herdr"), help="Terminal for a new session (default: Ghostty)")
     parser.add_argument("--new-window", action="store_true",
                         help="Open a new window in the existing Ghostty instance (default: new tab if a window exists)")
     parser.add_argument("--close", action="store_true",
@@ -243,6 +246,8 @@ def parse_args(parser: argparse.ArgumentParser):
                         help="Maximum seconds to wait for turn completion (default: 1800)")
     parser.add_argument("args", nargs="*", help="Positional args: <workdir> <prompt> (or <answer> for --reply)")
     ns = parser.parse_args()
+    if ns.new_window and ns.terminal == "herdr":
+        parser.error("--new-window requires Ghostty")
     if ns.limit < 1 or ns.timeout < 1:
         parser.error("--limit and --timeout must be positive")
     if ns.question_id is not None and (not ns.reply or not ns.question_id or ns.close or ns.output):
@@ -251,7 +256,7 @@ def parse_args(parser: argparse.ArgumentParser):
     if sid is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", sid):
         parser.error("invalid session id")
     if ns.wait or ns.status or ns.watch or ns.reply:
-        if ns.scene or ns.new_window or ((ns.wait or ns.status or ns.watch) and (ns.args or ns.close)):
+        if ns.terminal or ns.scene or ns.new_window or ((ns.wait or ns.status or ns.watch) and (ns.args or ns.close)):
             parser.error("a reply or observation cannot change the scene or relaunch a terminal")
     if not (ns.list or ns.skills or ns.status or ns.wait or ns.watch or getattr(ns, "models", False)):
         if os.getenv("DELEGATION_CHILD"):
@@ -423,7 +428,7 @@ class JsonlTurn:
 
 
 class Session:
-    """A worker invocation owns one Ghostty terminal and waits for one turn."""
+    """A worker invocation owns one terminal and waits for one turn."""
     def __init__(self, ns, session_id: str | None):
         self.ns = ns
         self.id = session_id
@@ -435,6 +440,7 @@ class Session:
         self.events = {}
         self.reply_id = None
         self.reply_poll = None
+        self.subscription = None
 
     def title(self, workdir: str) -> str:
         title = f"{AGENT} · {Path(workdir).name}"
@@ -465,6 +471,10 @@ class Session:
     def launch(self, workdir: str, prompt: str, command: list[str],
                discover: Callable[[], str | None] | None, timeout_message: str):
         title = self.title(workdir)
+        if self.backend == "herdr":
+            title = f"{AGENT} · {self.state['scene'] or 'chat'} · {Path(workdir).name}"
+            if AGENT_BIN == "codex":
+                command.insert(1, "--no-daemon")
         with tempfile.TemporaryDirectory(prefix=f"{PROG}-") as tmp:
             runner = Path(tmp) / "run.zsh"
             pid_file = Path(tmp) / "pid"
@@ -480,14 +490,18 @@ PROMPT_CONTENT="$(<{zsh_quote(str(prompt_file))})"
 echo $$ > {zsh_quote(str(pid_file))}
 exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
 """, encoding="utf-8")
-            terminal = launch_in_ghostty(workdir, runner, title, self.ns.new_window)
+            if self.backend == "herdr":
+                terminal, self.state["herdr"] = herdr.launch(workdir, runner, title)
+                print(f"HERDR_PANE_ID={self.state['herdr']['pane']}", file=sys.stderr, flush=True)
+            else:
+                terminal = launch_in_ghostty(workdir, runner, title, self.ns.new_window)
             if terminal is None:
                 raise SystemExit(1)
             self.terminal = terminal
             if not self.discover_session(pid_file, discover):
                 fail(timeout_message, 1)
         self.save()
-        if title != self.title(workdir):
+        if self.backend == "ghostty" and title != self.title(workdir):
             name_session_tab(self.terminal, self.title(workdir))
 
     def save(self):
@@ -504,6 +518,8 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
         return self.turn.poll
 
     def send(self, text, questions):
+        if "herdr" in self.state:
+            return herdr.send(self.state, self.id, text=text.rstrip("\n"), answering=bool(questions))
         return send_reply_to_ghostty_terminal(self.terminal, os.getpgid(self.pid), text.rstrip("\n"))
 
     def busy(self, reason):
@@ -590,6 +606,9 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
             prompt = brief(scene, prompt, before, rounds > 1)
             if before is None:
                 print("No Git snapshot available, check changes manually.", file=sys.stderr)
+        requested = getattr(ns, "terminal", None)
+        if live and requested and requested != ("herdr" if "herdr" in previous else "ghostty"):
+            self.busy("cannot move a running session between terminals")
         if ns.reply:
             self.reply_id = question_ref
             self.state.setdefault("sent", []).append(question_ref)
@@ -598,12 +617,20 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
                               settings=settings, scene=scene, rounds=rounds, before=before,
                               token=uuid.uuid4().hex, delivered=[], sent=[])
         if live:
+            if "herdr" in previous:
+                self.state.update(herdr=previous["herdr"], terminal_id=self.terminal, pid=self.pid)
             if ns.new_window:
                 self.busy("session already open, cannot move a live session")
             if not self.send(prompt, questions):
-                fail(f"input not confirmed, check Ghostty before retrying\nSESSION_ID={self.id}", 1)
+                fail(f"input not confirmed, check original terminal before retrying\nSESSION_ID={self.id}", 1)
             self.save()
         else:
+            self.backend = "ghostty" if ns.new_window else requested or os.getenv("DELEGATION_TERMINAL")
+            if not self.backend:
+                config = Path.home() / ".config/delegation/terminal"
+                self.backend = config.read_text().strip() if config.is_file() else "ghostty"
+            if self.backend not in ("herdr", "ghostty"):
+                fail("terminal must be ghostty or herdr (DELEGATION_TERMINAL or ~/.config/delegation/terminal)")
             self.start(prompt, settings)
 
     def activity(self):
@@ -643,6 +670,8 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
         watch = getattr(ns, "watch", None)
         reply_id = getattr(ns, "question_id", None)
         if ns.status or ns.wait or watch:
+            if "herdr" in self.state:
+                print(f"HERDR_PANE_ID={self.state['herdr']['pane']}", file=sys.stderr, flush=True)
             if "cursor" not in self.state:
                 fail("no saved turn for this session")
             self.locate()
@@ -654,6 +683,7 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
         since = started
         state_path = STATE_DIR / f"{self.id}.json"
         version = None
+        refresh = (watch or ns.status) and "herdr" in self.state
         while True:
             status, message, ref = poll()
             now = time.monotonic()
@@ -701,6 +731,17 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
                 if status not in ("complete", "aborted", "error"):
                     status, message = "error", f"{AGENT} closed before completing the turn"
                 break
+            if refresh:
+                refresh = False
+                try:
+                    if watch and not self.subscription:
+                        self.subscription = herdr.subscribe(self.state)
+                    pane = herdr.pane_info(self.state)
+                    if status != "needs_input" and pane["agent_status"] == "blocked":
+                        print(f"STATUS=BLOCKED\nHERDR_PANE_ID={pane['pane_id']}\nSESSION_ID={self.id}")
+                        return 0
+                except OSError as exc:
+                    print(f"{exc}. Continuing with the native transcript.", file=sys.stderr)
             if ns.status:
                 print(f"STATUS=RUNNING{self.activity()}\nSESSION_ID={self.id}")
                 return 0
@@ -710,7 +751,16 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
             if now >= heartbeat:
                 print(f"STATUS=RUNNING elapsed={int(now-started)}s{self.activity()} SESSION_ID={self.id}", file=sys.stderr, flush=True)
                 heartbeat = now + 60
-            time.sleep(min(0.5, deadline - now))
+            delay = min(0.5, deadline - now)
+            if self.subscription:
+                try:
+                    refresh = herdr.changed(self.subscription, delay)
+                except OSError as exc:
+                    self.subscription.close()
+                    self.subscription = None
+                    print(f"{exc}. Continuing with the native transcript.", file=sys.stderr)
+            else:
+                time.sleep(delay)
 
         if status == "complete" and not (message or "").strip():
             status, message = "error", "no final answer recorded"
@@ -735,7 +785,7 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
                     if live == (self.pid, self.terminal) and self.terminal and self.idle():
                         self.check_binding()
                         stop_process(self.pid)
-                        if not is_pid_alive(self.pid):
+                        if "herdr" not in self.state and not is_pid_alive(self.pid):
                             close_ghostty_terminal(self.terminal)
         for warning in warnings:
             print(warning, file=sys.stderr)
@@ -781,4 +831,6 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
             fail(str(e), 1)
         finally:
             if session:
+                if session.subscription:
+                    session.subscription.close()
                 session.close_reader()

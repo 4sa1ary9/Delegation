@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""codex-worker: Launch and coordinate interactive Codex CLI inside the existing
-Ghostty instance (single Dock icon, `codex resume` visible, Vibe Island tracked).
+"""codex-worker: Launch and coordinate interactive Codex CLI inside
+Ghostty or Herdr TUI.
 
 Usage:
   codex-worker <workdir> "<prompt>"
@@ -246,7 +246,7 @@ class CodexSession(Session):
                 self.path, sid = find_new_rollout(existing, self.workdir, marker)
                 return sid
 
-        self.launch(self.workdir, prompt, command, discover, "Codex session not identified, check Ghostty for startup prompts.")
+        self.launch(self.workdir, prompt, command, discover, "Codex session not identified, check the original terminal for startup prompts.")
 
 
 def main() -> int:

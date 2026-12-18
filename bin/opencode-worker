@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""opencode-worker: Launch and coordinate interactive OpenCode CLI inside the existing
-Ghostty instance (single Dock icon, session history visible, Vibe Island tracked).
+"""opencode-worker: Launch and coordinate interactive OpenCode CLI inside
+Ghostty or Herdr TUI.
 
 Usage:
   opencode-worker <workdir> "<prompt>"
@@ -218,7 +218,7 @@ class OpenCodeSession(Session):
             return None
 
         self.launch(self.workdir, prompt, ["opencode", *flags, "-s", sid, "-p"],
-                    None if self.id else discover, "OpenCode session not found, check Ghostty.")
+                    None if self.id else discover, "OpenCode session not found, check the original terminal.")
 
 
 def cmd_list_skills() -> int:

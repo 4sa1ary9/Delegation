@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""claude-worker: Launch and coordinate interactive Claude Code CLI inside the existing
-Ghostty instance (single Dock icon, `claude --resume` visible, Vibe Island tracked).
+"""claude-worker: Launch and coordinate interactive Claude Code CLI inside
+Ghostty or Herdr TUI.
 
 Usage:
   claude-worker <workdir> "<prompt>"
@@ -182,7 +182,7 @@ class ClaudeSession(Session):
                 self.path = find_jsonl_for_session(new_id)
                 return new_id if self.path else None
 
-        self.launch(self.workdir, prompt, command, discover, "Claude session not found, check Ghostty.")
+        self.launch(self.workdir, prompt, command, discover, "Claude session not found, check the original terminal.")
 
 
 def main() -> int:

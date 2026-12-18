@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""agy-worker: run interactive Antigravity (Gemini) CLI in a Ghostty tab, like a person would,
+"""agy-worker: run interactive Antigravity (Gemini) CLI in Ghostty or Herdr TUI,
 and print the final reply. Same interface as codex-worker / claude-worker / opencode-worker.
 
 Usage:
@@ -26,6 +26,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 
+import herdr_terminal as herdr
 from agent_worker import (
     JsonlTurn, Session, WAITING, as_quote, fail, list_sessions, load_session_state,
     parse_args, reverse_records, visible_entries, worker_parser,
@@ -211,6 +212,10 @@ class AgySession(Session):
             if "\n" in text.rstrip("\n"):
                 text = "按以下 JSON 字符串解码后的原文执行，保留换行与缩进 " + json.dumps(text, ensure_ascii=False)
             keys = [("text", text.rstrip("\n")), ("key", "enter")]
+        if "herdr" in self.state:
+            if not questions:
+                return super().send(keys[0][1], questions)
+            return herdr.send(self.state, self.id, keys=keys)
         return send_keys_to_ghostty_terminal(self.terminal, os.getpgid(self.pid), keys)
 
     def start(self, prompt, settings):
@@ -236,7 +241,7 @@ class AgySession(Session):
                 return None
 
             self.launch(self.workdir, prompt, ["agy", "--log-file", str(log), *flags, "-i"], discover,
-                        "could not identify Antigravity session, check Ghostty")
+                        "could not identify Antigravity session, check the original terminal")
 
 
 def main() -> int:
