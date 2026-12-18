@@ -320,18 +320,6 @@ def fail(message: str, code: int = 2):
     raise SystemExit(code)
 
 
-def startup_action(reason):
-    if AGENT_BIN == "claude" and reason == "FOLDER_TRUST":
-        try:
-            policy = (Path.home() / ".config/delegation/claude-folder-trust").read_bytes().strip()
-        except OSError:
-            policy = None
-        if policy == b"all":
-            return ("ACTION=TRUST_FOLDER\nCaller: verify the Claude folder prompt and WORKDIR in this pane, "
-                    "then select 'Yes, I trust this folder'. Ask the user only if this fails.")
-    return "ACTION=ASK_USER\nAsk the user to review the prompt in Herdr."
-
-
 def read_text(value: str, kind: str) -> str:
     text = sys.stdin.read() if value == "-" else value
     if not text.strip():
@@ -453,6 +441,7 @@ class Session:
         self.reply_id = None
         self.reply_poll = None
         self.subscription = None
+        self.startup = None
 
     def title(self, workdir: str) -> str:
         title = f"{AGENT} · {Path(workdir).name}"
@@ -462,12 +451,13 @@ class Session:
         self.pid = None
         self.deadline = time.monotonic() + self.ns.timeout
         discover_deadline = min(self.deadline, time.monotonic() + 60)
-        blocked = None
-        next_check = 0
+        if "herdr" in self.state:
+            self.startup = herdr.Startup()
         while time.monotonic() < discover_deadline:
             if self.pid is None:
                 try:
                     self.pid = int(pid_file.read_text())
+                    self.state["pid"] = self.pid
                 except (OSError, ValueError):
                     pass
             if discover:
@@ -479,22 +469,12 @@ class Session:
                     return True
                 if not is_pid_alive(self.pid):
                     fail(f"{AGENT} exited before creating a session.", 1)
-                # First-run prompts can precede the transcript that --watch needs.
-                if "herdr" in self.state and not blocked and time.monotonic() >= next_check:
-                    next_check = time.monotonic() + 1
-                    try:
-                        blocked = herdr.startup_block(self.state)
-                    except OSError as exc:
-                        print(f"{exc}. Waiting for the native transcript.", file=sys.stderr)
-                        next_check = self.deadline
-                    if blocked:
+                if self.startup:
+                    self.startup.check(self.state, self.id)
+                    if self.startup.reason or self.startup.attempted:
                         discover_deadline = self.deadline
-                        print(f"STATUS=BLOCKED\nREASON={blocked}\nWORKDIR={self.workdir}\n"
-                              f"HERDR_PANE_ID={self.state['herdr']['pane']}\n"
-                              f"{startup_action(blocked)} Waiting for the session.",
-                              file=sys.stderr, flush=True)
             time.sleep(0.3)
-        if blocked:
+        if self.startup and (self.startup.reason or self.startup.attempted):
             fail(f"STATUS=TIMEOUT\nNo session yet. Check Herdr pane {self.state['herdr']['pane']} before retrying.", 124)
         return False
 
@@ -664,6 +644,9 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
                 fail("terminal must be ghostty or herdr (DELEGATION_TERMINAL or ~/.config/delegation/terminal)")
             self.start(prompt, settings)
 
+    def turn_started(self):
+        return self.turn.has_input
+
     def activity(self):
         tool = self.turn.activity
         return f" last_tool={tool}" if tool else ""
@@ -726,6 +709,11 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
                 candidate, since = (status, ref), now
             if status in ("complete", "error", "aborted"):
                 break
+            if self.startup:
+                if status or self.events or self.turn_started():
+                    self.startup = None
+                else:
+                    self.startup.check(self.state, self.id)
             if reply_id:
                 if reply_id not in self.events:
                     self.print_event("replied", reply_id, "")

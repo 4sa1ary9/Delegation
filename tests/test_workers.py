@@ -201,6 +201,26 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 21)
             self.assertEqual(shared.load_session_state("s"), {"token": "next"})
 
+    def test_reopen_monitors_trust_until_this_turn_starts(self):
+        ns = argparse.Namespace(status=None, wait=None, timeout=3, output=None, close=False)
+        append(self.path, event("task_complete", last_agent_message="earlier"))
+        cursor = self.path.stat().st_size
+        with patch.object(shared, "STATE_DIR", self.home), patch("sys.stdout", new_callable=io.StringIO):
+            shared.save_session_state("s", dict(token="t", workdir=str(self.home), cursor=cursor, scene=None,
+                                                before=None, herdr={"pane": "w1:p1", "socket": "unused"}))
+            session = codex["CodexSession"](ns, "s")
+            session.path = self.path
+            pid = self.home / "pid"
+            pid.write_text(str(os.getpid()))
+            self.assertTrue(session.discover_session(pid, None))
+            steps = iter([event("task_started"), event("task_complete", last_agent_message="done")])
+            with patch.object(session.startup, "check") as check, \
+                    patch.object(shared.time, "sleep", side_effect=lambda _: append(self.path, next(steps))):
+                self.assertEqual(session.observe(), 0)
+            check.assert_called_once_with(session.state, "s")
+            self.assertIsNone(session.startup)
+            self.assertIsNone(shared.Session(ns, "s").startup)
+
     def test_parallel_readers_wait_for_each_other_at_turn_end(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event

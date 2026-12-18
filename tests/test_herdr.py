@@ -20,47 +20,56 @@ import herdr_terminal as herdr
 
 
 class HerdrTests(unittest.TestCase):
-    def test_caller_can_only_confirm_opted_in_claude_folder_trust(self):
-        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \
-                patch.object(shared, "AGENT_BIN", "claude"):
-            policy = Path(home) / ".config/delegation/claude-folder-trust"
-            policy.parent.mkdir(parents=True)
-            self.assertIn("ACTION=ASK_USER", shared.startup_action("FOLDER_TRUST"))
-            policy.write_text("all\n")
-            self.assertIn("ACTION=TRUST_FOLDER", shared.startup_action("FOLDER_TRUST"))
-            self.assertIn("ACTION=ASK_USER", shared.startup_action("STARTUP_PROMPT"))
-            with patch.object(shared, "AGENT_BIN", "codex"):
-                self.assertIn("ACTION=ASK_USER", shared.startup_action("FOLDER_TRUST"))
+    def test_menu_selection_uses_the_visible_directory_and_target(self):
+        menu = "Trust this folder? Only proceed if you trust these files.\n/project\n› 1. Trust and continue\n  2. Quit"
+        self.assertEqual(herdr.trust_selection(menu, "/project"), 0)
+        self.assertIsNone(herdr.trust_selection(menu, "/project-other"))
+        self.assertIsNone(herdr.trust_selection(menu.replace("Trust and continue", "Trust all hooks"), "/project"))
+        self.assertIsNone(herdr.trust_selection(menu.replace("Trust this folder?", "Allow this command?"), "/project"))
+        self.assertIsNone(herdr.trust_selection(menu + "\n❯ Allow once", "/project"))
 
     def test_trust_prompt_before_session_id(self):
         session = shared.Session(argparse.Namespace(timeout=90), None)
-        session.workdir = "/project"
-        session.state = dict(terminal_id="t1", herdr=dict(socket="/unused", pane="w1:p1"))
-        pane = dict(pane_id="w1:p1", terminal_id="t1", agent="claude", agent_status="blocked")
-        screen = {"read": {"text": "private text\nNo, exit\nYes, I trust this\nfolder"}}
+        session.state = dict(workdir="/project", terminal_id="t1", herdr=dict(socket="/unused", pane="w1:p1"))
+        pane = dict(pane_id="w1:p1", terminal_id="t1", agent_status="blocked")
+        screen = {"read": {"text": "private text\n/project\n❯ No, exit\nYes, I trust this folder"}}
 
         def advance(seconds):
             clock.return_value += seconds
 
+        def respond(path, method, **params):
+            return {"pane.get": {"pane": pane}, "pane.read": screen}[method]
+
         with tempfile.TemporaryDirectory() as tmp, patch("sys.stderr", new_callable=io.StringIO) as err, \
-                patch.object(herdr, "request", side_effect=[{"pane": pane}, screen]) as api, \
+                patch.dict(os.environ, HOME=tmp), patch.object(herdr, "request", side_effect=respond), \
                 patch.object(time, "monotonic", return_value=0) as clock, patch.object(time, "sleep", advance):
             pid = Path(tmp) / "pid"
             pid.write_text(str(os.getpid()))
             self.assertTrue(session.discover_session(pid, lambda: "s" if clock() > 61 else None))
-        self.assertEqual([call.args[1] for call in api.call_args_list], ["pane.get", "pane.read"])
-        self.assertEqual(api.call_args.kwargs["source"], "visible")
         self.assertEqual(err.getvalue().count("STATUS=BLOCKED"), 1)
-        self.assertIn("REASON=FOLDER_TRUST\nWORKDIR=/project\nHERDR_PANE_ID=w1:p1", err.getvalue())
+        self.assertIn("REASON=FOLDER_TRUST\nWORKDIR=/project\nHERDR_PANE_ID=w1:p1\nACTION=ASK_USER", err.getvalue())
         self.assertNotIn("private text", err.getvalue())
+
+    def test_changed_prompt_never_receives_enter_or_a_retry(self):
+        state = dict(workdir="/project", terminal_id="t1", herdr=dict(socket="/unused", pane="w1:p1"))
+        pane = dict(pane_id="w1:p1", cwd="/project", agent_status="blocked")
+        monitor = herdr.Startup()
+        monitor.enabled = True
+        with patch.object(herdr, "pane_info", return_value=pane), patch.object(herdr, "check_binding", return_value=pane), \
+                patch.object(monitor, "selection", side_effect=[1, 1, None, 1]), patch.object(herdr, "request") as api, \
+                patch("sys.stderr", new_callable=io.StringIO) as err:
+            monitor.check(state, "s")
+            monitor.next_check = 0
+            monitor.check(state, "s")
+        api.assert_called_once_with("/unused", "pane.send_keys", pane_id="w1:p1", keys=["down"])
+        self.assertEqual(err.getvalue().count("ACTION=ASK_USER"), 1)
 
     def test_blocked_startup_respects_timeout_without_visible_text(self):
         session = shared.Session(argparse.Namespace(timeout=1), None)
-        session.workdir = "/project"
-        session.state = dict(terminal_id="t1", herdr=dict(socket="/unused", pane="w1:p1"))
-        pane = dict(pane_id="w1:p1", terminal_id="t1", agent="claude", agent_status="blocked")
+        session.state = dict(workdir="/project", terminal_id="t1", herdr=dict(socket="/unused", pane="w1:p1"))
+        pane = dict(pane_id="w1:p1", terminal_id="t1", agent_status="blocked")
         with tempfile.TemporaryDirectory() as tmp, patch("sys.stderr", new_callable=io.StringIO) as err, \
-                patch.object(herdr, "request", side_effect=[{"pane": pane}, OSError()]):
+                patch.object(herdr, "pane_info", return_value=pane), patch.object(herdr, "request", side_effect=OSError()):
             pid = Path(tmp) / "pid"
             pid.write_text(str(os.getpid()))
             with self.assertRaises(SystemExit) as error:
@@ -150,6 +159,28 @@ class HerdrTests(unittest.TestCase):
         subdir = repo / "app"
         subdir.mkdir()
         ns = argparse.Namespace(timeout=6, new_window=False)
+        policy = home / ".config/delegation/folder-trust"
+        policy.parent.mkdir(parents=True)
+        policy.write_text("all\n")
+        # An unnamed CLI, no blocked event, and a directory with spaces.
+        cli = r"""
+print -rl -- "$PWD" "❯ No, exit" "  Yes, I trust this folder"
+read -k 3 move
+[[ "$move" = $'\e[B' ]] || exit 1
+printf '\033[2J\033[H'
+print -rl -- "$PWD" "  No, exit" "❯ Yes, I trust this folder"
+read -r answer
+print -r -- "$answer" > accepted
+read -r
+"""
+        first = shared.Session(ns, None)
+        first.backend = "herdr"
+        first.state = dict(scene=None, workdir=str(repo))
+        first.launch(str(repo), "task", ["/bin/zsh", "-fc", cli],
+                     lambda: "first" if (repo / "accepted").exists() else None, "Trust not confirmed")
+        self.assertEqual((repo / "accepted").read_text(), "\n")
+        self.assertTrue(first.startup.attempted)
+
         sessions = []
         for i, path in enumerate((repo, subdir, home)):
             session = shared.Session(ns, f"s{i}")
@@ -162,7 +193,7 @@ class HerdrTests(unittest.TestCase):
         self.assertEqual(a["workspace_id"], b["workspace_id"])
         self.assertNotEqual(a["tab_id"], b["tab_id"])
         self.assertNotEqual(a["workspace_id"], c["workspace_id"])
-        self.assertTrue(a["focused"])
+        self.assertTrue(herdr.pane_info(first.state)["focused"])
         state = sessions[1].state
         self.assertEqual(shared.find_session_process("s1", state), (state["pid"], b["terminal_id"]))
         herdr.send(state, "s1", text="answer with spaces", answering=True)

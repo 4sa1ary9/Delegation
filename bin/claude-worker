@@ -94,6 +94,7 @@ def cmd_list_skills() -> int:
 
 class ClaudeTurn(JsonlTurn):
     def reset(self):
+        self.has_input = False
         self.text = ""
         self.assistant = None
 
@@ -102,6 +103,8 @@ class ClaudeTurn(JsonlTurn):
             if obj.get("isSidechain"):
                 continue
             kind = obj.get("type")
+            if kind in ("user", "assistant") and not obj.get("isMeta"):
+                self.has_input = True
             msg = obj.get("message") or {}
             if kind == "user" and self.assistant and self.assistant[0] in END_REASONS and not obj.get("isMeta"):
                 return "complete", self.text, None

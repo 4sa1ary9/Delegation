@@ -34,13 +34,13 @@ description: 用户要求或已授权跨 Agent 协作时，委派 Codex、Claude
 
 ## 本机委派期间持续监听
 
-Herdr 启动后每隔几秒查看一次原任务的 stderr，直到出现 `SESSION_ID` 或进程退出。若先收到 `STATUS=BLOCKED`，保留原任务。Claude Code 同时报告 `REASON=FOLDER_TRUST` 和 `ACTION=TRUST_FOLDER` 时，调用方按 [Claude 指南](guides/claude.md) 直接确认当前目录，失败才告知用户。其他启动阻塞请用户检查 `WORKDIR` 和 `HERDR_PANE_ID`。没有会话 ID 时不能用 `--watch` 或 `--reply`，不要重新派发。
+Herdr 启动后持续查看原任务的 stderr。四个 worker 共用目录信任处理，只有启动进程会按本机授权操作当前面板。收到 `STATUS=TRUST_SUBMITTED` 时继续等原任务，不要代按键或重复派发。收到 `ACTION=ASK_USER` 时，告知用户 `WORKDIR`、`HERDR_PANE_ID` 和阻塞原因。没有会话 ID 时不能用 `--watch` 或 `--reply`。
 
 1. 启动后尽快从任务输出读取 `SESSION_ID`。主助手还要并行工作时，立即用同一个 worker 在后台执行 `--watch <ID>`，每个会话只保留一个监听任务。Claude Code 用 Bash 的 `run_in_background: true`，记下任务 ID，收到完成通知就读任务输出。不要只等原命令退出或只看 `-o` 文件。
 2. 每次 `--watch` 只等一个新事件或本轮结束。看到 `NEEDS_INPUT` 或 `MESSAGE`，先接上下一次监听，再处理当前事件。按会话和事件 ID 去重。启动命令和 `--wait` 可能以 20 退出，仍要读取问题和 ID。没有后台能力时，前台分段 `--watch`，超时后接回。
 3. `MESSAGE` 是提醒。遇到 `NEEDS_INPUT`，在授权范围内根据上下文直接用 `--reply <ID> --question-id <QUESTION_ID> "答案"` 回复，确需用户决定才转问。等待用户时继续监听其他问题。`REPLIED` 只确认回复已写入记录。遇到 `UNCONFIRMED` 或表单不匹配，检查原标签页，禁止盲目重发。
 4. 从长命令、权限弹窗或上下文恢复后，立即对每个未结束的会话执行 `--status <ID>`，逐项核对待答问题，并补上退出的监听。遇到 `BUSY` 或 `TIMEOUT` 也这样恢复，避免重复派发。结束前核对所有委派的结果。
-5. Herdr 的 `BLOCKED` 仅提示检查 `HERDR_PANE_ID` 对应的面板。用 `--status` 核对原生问题，需要本人处理的权限、信任或登录提示交给用户。解除后重新监听。不要循环重挂阻塞通知，也不要根据终端空闲判定任务完成。
+5. Herdr 的 `BLOCKED` 仅提示检查 `HERDR_PANE_ID` 对应的面板。先看原启动任务的处理结果，再用 `--status` 核对原生问题。目录信任处理失败、权限或登录提示才交给用户。解除后重新监听。不要循环重挂阻塞通知，也不要根据终端空闲判定任务完成。
 6. 本轮结束就停止监听。`EXPIRED_QUESTION_ID` 只供核对，若影响结论，用 `--resume` 补充信息。`COMPLETE` 和 `CHANGED` 进入验收，缺少完整结果可用 `--wait <ID>` 取回。出错、中断或额度耗尽时报告原因，额度耗尽不重试。
 
 ## 验收与汇总

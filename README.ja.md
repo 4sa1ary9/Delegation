@@ -143,8 +143,8 @@ codex-worker --terminal herdr --scene review "$PWD" "変更による不具合を
 
 - Git リポジトリ内のサブディレクトリと worktree は同じワークスペースを使います。タスクごとに CLI、シーン、ディレクトリ名を付けたタブを開きます。Git 外では実パスでまとめます。
 - `HERDR_PANE_ID` はペインの位置、`SESSION_ID` は会話の再開に使います。実行中の会話は元の端末で続きます。`--new-window` は Ghostty 専用です。
-- セッション ID の発行前に Herdr が `BLOCKED` を報告すると、worker はディレクトリとペイン ID を stderr に出力し、`--timeout` まで待機します。Claude の起動が止まった場合に限り、そのペインの表示内容を読み取って `REASON=FOLDER_TRUST` を識別します。画面の内容は保存しません。
-- ディレクトリの信頼は既定で手動承認です。委派先の全ディレクトリを信頼する場合は `~/.config/delegation/claude-folder-trust` に `all` と書きます。worker が `ACTION=TRUST_FOLDER` を出力すると、Skill を使う呼び出し側が対象を確認して承認します。端末から直接起動する場合は引き続き手動で承認します。ファイルを削除すると以後の代理承認を無効にできます。
+- ディレクトリの信頼は既定で手動承認です。すべての作業ディレクトリを信頼する場合は `~/.config/delegation/folder-trust` に `all` と書きます。Herdr では 4 種類の worker が新規起動時と CLI の再起動を伴う再開時にこの設定を使います。ファイルを削除すると以後の自動承認を停止できます。各 CLI が保存した信頼設定は残ります。
+- 起動時に前面のプロセス、ペイン、作業ディレクトリと表示中のメニューを照合し、識別できたディレクトリの信頼だけを一度承認します。画面の内容は保存しません。`TRUST_SUBMITTED` はキーの送信を示します。元のタスクを待ってください。`ACTION=ASK_USER` が出た場合はペインを確認します。省略されたパス、不明な選択肢、ログイン、フック、ツール権限、単独の Ghostty は手動で対応します。
 - `--watch` や `--status` が `BLOCKED` を返した場合は元のペインを確認します。`NEEDS_INPUT` のときだけ ID を指定して回答してください。端末の状態だけでは完了を判定しません。
 - 新規セッションの既定は Ghostty です。`DELEGATION_TERMINAL=herdr` を設定するか、`~/.config/delegation/terminal` に `herdr` と書きます。`--terminal` が優先されます。接続に失敗した場合は別の端末で再実行しません。
 

@@ -3,6 +3,8 @@
 import fcntl
 import json
 import os
+import re
+import sys
 import select
 import shlex
 import socket
@@ -84,20 +86,86 @@ def pane_info(state):
     return pane
 
 
-def startup_block(state):
-    pane = pane_info(state)
-    if pane["agent_status"] != "blocked":
+def trust_selection(text, workdir):
+    """Resolve the selected menu row, independent of which CLI drew it."""
+    rows = [line.strip(" │┃") for line in text.splitlines() if line.strip(" │┃")]
+    if not any(row == workdir or (row.startswith("~/") and os.path.expanduser(row) == workdir) for row in rows):
         return None
-    if pane.get("agent") != "claude":
-        return "STARTUP_PROMPT"
-    try:
-        screen = request(state["herdr"]["socket"], "pane.read", pane_id=pane["pane_id"], source="visible")
-    except OSError:
-        # The pane is blocked even when the visible text is unavailable.
-        return "STARTUP_PROMPT"
-    if "Yes, I trust this folder" in " ".join(screen["read"]["text"].split()):
-        return "FOLDER_TRUST"
-    return "STARTUP_PROMPT"
+    folder = r"(?:folder|directory|workspace|project)"
+    if not re.search(rf"\btrust (?:the contents of )?this {folder}\b", " ".join(rows), re.I):
+        return None
+    marker = r"[❯›>▶→]"
+    selected = [i for i, row in enumerate(rows) if re.match(marker, row)]
+    if len(selected) != 1:
+        return None
+    # A generic Yes or a request to trust hooks is never a folder grant.
+    option = rf"(?:yes,? +)?(?:i +)?trust (?:this {folder}|and continue)"
+    choices = [i for i, row in enumerate(rows)
+               if re.fullmatch(rf"{marker}?\s*(?:\d+[.)]\s*)?{option}", row, re.I)]
+    if len(choices) != 1 or abs(choices[0] - selected[0]) > 1:
+        return None
+    return choices[0] - selected[0]
+
+
+class Startup:
+    """Only the launching worker can act, up to the first native turn input."""
+    def __init__(self):
+        try:
+            self.enabled = (Path.home() / ".config/delegation/folder-trust").read_bytes().strip() == b"all"
+        except OSError:
+            self.enabled = False
+        self.next_check = 0
+        self.reason = None
+        self.attempted = False
+
+    @staticmethod
+    def selection(state):
+        address = state["herdr"]
+        screen = request(address["socket"], "pane.read", pane_id=address["pane"], source="visible")
+        return trust_selection(screen["read"]["text"], state["workdir"])
+
+    def confirm(self, state, sid, offset):
+        # Re-read the selected row after moving. Never press Enter on a changed prompt.
+        keys = ["enter"]
+        if offset:
+            keys.insert(0, "down" if offset > 0 else "up")
+        for key in keys:
+            pane = check_binding(state, sid)
+            if (pane.get("foreground_cwd") or pane.get("cwd")) != state["workdir"] or self.selection(state) != offset:
+                return False
+            request(state["herdr"]["socket"], "pane.send_keys", pane_id=pane["pane_id"], keys=[key])
+            if key != "enter":
+                time.sleep(0.2)
+                offset = 0
+        return True
+
+    def check(self, state, sid):
+        if time.monotonic() < self.next_check:
+            return
+        self.next_check = time.monotonic() + 1
+        pane_id, workdir = state["herdr"]["pane"], state["workdir"]
+        reason = None
+        try:
+            if pane_info(state).get("agent_status") == "blocked":
+                reason = "STARTUP_PROMPT"
+            offset = self.selection(state) if reason or self.enabled else None
+            if offset is not None:
+                reason = "FOLDER_TRUST"
+                if self.enabled and not self.attempted:
+                    self.attempted = True
+                    if self.confirm(state, sid, offset):
+                        print(f"STATUS=TRUST_SUBMITTED\nHERDR_PANE_ID={pane_id}", file=sys.stderr, flush=True)
+                        self.next_check = time.monotonic() + 2
+                        self.reason = None
+                        return
+        except OSError as exc:
+            reason = reason or "PANE_UNAVAILABLE"
+            if reason != self.reason:
+                print(exc, file=sys.stderr)
+        if reason and reason != self.reason:
+            print(f"STATUS=BLOCKED\nREASON={reason}\nWORKDIR={workdir}\nHERDR_PANE_ID={pane_id}\n"
+                  "ACTION=ASK_USER\nCheck the original pane. Waiting for the session.", file=sys.stderr, flush=True)
+        self.reason = reason
 
 
 def check_binding(state, sid):

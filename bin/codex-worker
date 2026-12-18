@@ -102,6 +102,7 @@ def find_new_rollout(existing: set[Path], workdir: str, marker: str) -> tuple[Pa
 
 class CodexTurn(JsonlTurn):
     def reset(self):
+        self.has_input = False
         self.text = ""
         self.async_ids = set()
         self.turn_id = None
@@ -143,6 +144,8 @@ class CodexTurn(JsonlTurn):
             if not isinstance(payload, dict):
                 continue
             kind = payload.get("type")
+            if kind == "task_started" or (kind == "message" and payload.get("role") in ("user", "assistant")):
+                self.has_input = True
             if obj.get("type") == "response_item":
                 cid = payload.get("call_id")
                 if kind in ("function_call", "custom_tool_call"):

@@ -194,6 +194,10 @@ class OpenCodeSession(Session):
 
         return poll
 
+    def turn_started(self):
+        return self.db.execute("SELECT 1 FROM session_message WHERE session_id=? AND seq>? LIMIT 1",
+                               (self.id, self.state["cursor"])).fetchone() is not None
+
     def activity(self):
         last = self.db.execute("""
             SELECT p.data FROM session_part p JOIN session_message m ON p.message_id=m.id
