@@ -20,6 +20,43 @@ import herdr_terminal as herdr
 
 
 class HerdrTests(unittest.TestCase):
+    def test_trust_prompt_before_session_id(self):
+        session = shared.Session(argparse.Namespace(timeout=90), None)
+        session.workdir = "/project"
+        session.state = dict(terminal_id="t1", herdr=dict(socket="/unused", pane="w1:p1"))
+        pane = dict(pane_id="w1:p1", terminal_id="t1", agent="claude", agent_status="blocked")
+        screen = {"read": {"text": "private text\nNo, exit\nYes, I trust this\nfolder"}}
+
+        def advance(seconds):
+            clock.return_value += seconds
+
+        with tempfile.TemporaryDirectory() as tmp, patch("sys.stderr", new_callable=io.StringIO) as err, \
+                patch.object(herdr, "request", side_effect=[{"pane": pane}, screen]) as api, \
+                patch.object(time, "monotonic", return_value=0) as clock, patch.object(time, "sleep", advance):
+            pid = Path(tmp) / "pid"
+            pid.write_text(str(os.getpid()))
+            self.assertTrue(session.discover_session(pid, lambda: "s" if clock() > 61 else None))
+        self.assertEqual([call.args[1] for call in api.call_args_list], ["pane.get", "pane.read"])
+        self.assertEqual(api.call_args.kwargs["source"], "visible")
+        self.assertEqual(err.getvalue().count("STATUS=BLOCKED"), 1)
+        self.assertIn("REASON=FOLDER_TRUST\nWORKDIR=/project\nHERDR_PANE_ID=w1:p1", err.getvalue())
+        self.assertNotIn("private text", err.getvalue())
+
+    def test_blocked_startup_respects_timeout_without_visible_text(self):
+        session = shared.Session(argparse.Namespace(timeout=1), None)
+        session.workdir = "/project"
+        session.state = dict(terminal_id="t1", herdr=dict(socket="/unused", pane="w1:p1"))
+        pane = dict(pane_id="w1:p1", terminal_id="t1", agent="claude", agent_status="blocked")
+        with tempfile.TemporaryDirectory() as tmp, patch("sys.stderr", new_callable=io.StringIO) as err, \
+                patch.object(herdr, "request", side_effect=[{"pane": pane}, OSError()]):
+            pid = Path(tmp) / "pid"
+            pid.write_text(str(os.getpid()))
+            with self.assertRaises(SystemExit) as error:
+                session.discover_session(pid, lambda: None)
+        self.assertEqual(error.exception.code, 124)
+        self.assertIn("REASON=STARTUP_PROMPT", err.getvalue())
+        self.assertIn("STATUS=TIMEOUT", err.getvalue())
+
     def test_reject_reused_pane_or_foreground(self):
         state = dict(terminal_id="t1", pid=os.getpid(), herdr=dict(socket="/unused", pane="w1:p1"))
         pane = dict(pane_id="w1:p1", terminal_id="t1")

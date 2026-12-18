@@ -130,7 +130,7 @@ TASK
 
 - The first time AppleScript controls Ghostty, macOS asks for Automation permission. Allow it.
 - While waiting, stderr reports elapsed time and the latest tool about once a minute; the last line of stdout keeps `SESSION_ID=...`.
-- The default timeout is 1800 seconds (`--timeout` changes it). A timeout does not kill the original process; continue with `--watch` or `--wait` as suggested.
+- The default timeout is 1800 seconds (set with `--timeout`). The process stays alive on timeout. With a session ID, continue with `--watch` or `--wait`.
 - Run `*-worker --help` for all flags; see [Docs](#docs) for per-worker model and permission options.
 
 ## Herdr TUI
@@ -143,6 +143,7 @@ codex-worker --terminal herdr --scene review "$PWD" "Review the diff for regress
 
 - Subdirectories and worktrees in a Git repository share a workspace. Each task opens a tab labeled with the CLI, scene and folder. Outside Git, the resolved directory identifies the project.
 - Use `HERDR_PANE_ID` to find the pane and `SESSION_ID` to resume the native conversation. Live sessions stay in their original terminal. `--new-window` is Ghostty-only.
+- If Herdr reports `BLOCKED` before a session ID exists, the worker prints the directory and pane ID to stderr and waits up to `--timeout`. Only when Claude is blocked at startup does it read the pane’s visible text to identify `REASON=FOLDER_TRUST`. It does not store the screen contents. Review the directory yourself. Accepting trust continues the same task.
 - If `--watch` or `--status` returns `BLOCKED`, inspect the original pane. Reply by ID only for `NEEDS_INPUT`. Terminal status alone cannot confirm completion.
 - New sessions default to Ghostty. Set `DELEGATION_TERMINAL=herdr` or put `herdr` in `~/.config/delegation/terminal`. The explicit `--terminal` flag wins. A connection error never redirects a task to another terminal.
 
@@ -205,7 +206,7 @@ claude-worker --last "$PWD" "Add one more edge case"
 | 5 | Self-delegation or nested delegation blocked |
 | 20 | Launch, `--wait` or `--status` hit NEEDS_INPUT; read the question and ID |
 | 21 | BUSY; inspect or wait for the original task, do not resubmit |
-| 124 | TIMEOUT; the original process is kept. Check `--status`, then continue with `--watch` or `--wait` |
+| 124 | TIMEOUT. The process stays alive. Check `--status` if you have a session ID, otherwise inspect the original pane |
 
 ## Permissions & privacy
 

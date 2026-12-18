@@ -130,7 +130,7 @@ TASK
 
 - 首次通过 AppleScript 控制 Ghostty 时，macOS 会请求自动化权限，按提示允许。
 - 等待期间约每分钟在 stderr 报告耗时和最近工具名；stdout 最后一行保留 `SESSION_ID=...`。
-- 默认最多等待 1800 秒（`--timeout` 可改）。超时不会终止原进程，按提示用 `--watch` 或 `--wait` 继续。
+- 默认最多等待 1800 秒（`--timeout` 可改）。超时会保留原进程，有会话 ID 时可用 `--watch` 或 `--wait` 继续。
 - 运行 `*-worker --help` 查看全部参数；各入口的模型、权限选项见[文档](#文档)。
 
 ## Herdr TUI
@@ -143,7 +143,8 @@ codex-worker --terminal herdr --scene review "$PWD" "检查当前改动，列出
 
 - **一个项目一个工作区**。同一 Git 仓库的子目录和 worktree 复用同一 Workspace，各任务新建 Tab。非 Git 项目按实际路径分组。标签显示 CLI、场景和目录。
 - **终端和对话分开管理**。`HERDR_PANE_ID` 用来定位面板，`SESSION_ID` 用于续接原生对话。运行中的会话始终使用原终端。`--new-window` 仅适用于 Ghostty。
-- **需要人工查看时**，`--watch` 或 `--status` 可能返回 `BLOCKED`。先查看原面板。收到 `NEEDS_INPUT` 再按问题 ID 回复。Herdr 的状态不能证明任务已经完成。
+- **首次打开项目时**，若 Herdr 在会话建立前报告 `BLOCKED`，worker 会在 stderr 提示目录和面板号，等待至 `--timeout`。它只在 Claude 启动受阻时读取该面板的可见文字来识别 `REASON=FOLDER_TRUST`，不保存屏幕内容。请核对目录并自行决定是否信任。确认后原任务继续。
+- **会话建立后**，`--watch` 或 `--status` 可能返回 `BLOCKED`。先查看原面板。收到 `NEEDS_INPUT` 再按问题 ID 回复。Herdr 的状态不能证明任务已经完成。
 - 新会话默认使用 Ghostty。可设置 `DELEGATION_TERMINAL=herdr`，或在 `~/.config/delegation/terminal` 写入一行 `herdr`。单次 `--terminal` 优先。无法连接时不会改派到另一个终端。
 
 ## 实际场景
@@ -205,7 +206,7 @@ claude-worker --last "$PWD" "补充一个边界情况"
 | 5 | 拦截自调或嵌套委派 |
 | 20 | 启动、--wait 或 --status 遇到 NEEDS_INPUT，读取问题和 ID |
 | 21 | BUSY，查询或等待原任务，不重复提交 |
-| 124 | TIMEOUT，保留原进程，核对 --status 后用 --watch 或 --wait 继续 |
+| 124 | TIMEOUT，保留原进程。有会话 ID 时先核对 `--status`，否则查看原面板 |
 
 ## 权限与隐私
 

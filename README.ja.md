@@ -130,7 +130,7 @@ TASK
 
 - 初めて AppleScript で Ghostty を制御するとき、macOS が Automation の許可を尋ねます。許可してください。
 - 待機中は約 1 分ごとに経過時間と直近のツール名を stderr に出力し、stdout の最終行に `SESSION_ID=...` を残します。
-- 既定のタイムアウトは 1800 秒です（`--timeout` で変更）。タイムアウトしても元のプロセスは終了しないので、案内に従って `--watch` または `--wait` で続行します。
+- 既定のタイムアウトは 1800 秒です（`--timeout` で変更）。タイムアウト後もプロセスは残ります。セッション ID があれば `--watch` または `--wait` で続行できます。
 - すべての引数は `*-worker --help` で確認できます。入口ごとのモデルと権限の指定は[ドキュメント](#ドキュメント)を参照してください。
 
 ## Herdr TUI
@@ -143,6 +143,7 @@ codex-worker --terminal herdr --scene review "$PWD" "変更による不具合を
 
 - Git リポジトリ内のサブディレクトリと worktree は同じワークスペースを使います。タスクごとに CLI、シーン、ディレクトリ名を付けたタブを開きます。Git 外では実パスでまとめます。
 - `HERDR_PANE_ID` はペインの位置、`SESSION_ID` は会話の再開に使います。実行中の会話は元の端末で続きます。`--new-window` は Ghostty 専用です。
+- セッション ID の発行前に Herdr が `BLOCKED` を報告すると、worker はディレクトリとペイン ID を stderr に出力し、`--timeout` まで待機します。Claude の起動が止まった場合に限り、そのペインの表示内容を読み取って `REASON=FOLDER_TRUST` を識別します。画面の内容は保存しません。対象のディレクトリを確認し、信頼するかどうかをご自身で判断してください。承認すると元のタスクが続行します。
 - `--watch` や `--status` が `BLOCKED` を返した場合は元のペインを確認します。`NEEDS_INPUT` のときだけ ID を指定して回答してください。端末の状態だけでは完了を判定しません。
 - 新規セッションの既定は Ghostty です。`DELEGATION_TERMINAL=herdr` を設定するか、`~/.config/delegation/terminal` に `herdr` と書きます。`--terminal` が優先されます。接続に失敗した場合は別の端末で再実行しません。
 
@@ -205,7 +206,7 @@ claude-worker --last "$PWD" "境界ケースをもう 1 つ補う"
 | 5 | 自己委譲または入れ子の委譲を遮断 |
 | 20 | 起動、`--wait`、`--status` が NEEDS_INPUT に到達。質問と ID を読む |
 | 21 | BUSY。元のタスクを確認または待機し、再送しない |
-| 124 | TIMEOUT。元のプロセスは保持される。`--status` を確認し `--watch` や `--wait` で続行 |
+| 124 | TIMEOUT。元のプロセスは残ります。セッション ID があれば `--status`、なければ元のペインを確認してください |
 
 ## 権限とプライバシー
 

@@ -84,6 +84,22 @@ def pane_info(state):
     return pane
 
 
+def startup_block(state):
+    pane = pane_info(state)
+    if pane["agent_status"] != "blocked":
+        return None
+    if pane.get("agent") != "claude":
+        return "STARTUP_PROMPT"
+    try:
+        screen = request(state["herdr"]["socket"], "pane.read", pane_id=pane["pane_id"], source="visible")
+    except OSError:
+        # The pane is blocked even when the visible text is unavailable.
+        return "STARTUP_PROMPT"
+    if "Yes, I trust this folder" in " ".join(screen["read"]["text"].split()):
+        return "FOLDER_TRUST"
+    return "STARTUP_PROMPT"
+
+
 def check_binding(state, sid):
     pane = pane_info(state)
     ref = pane.get("agent_session") or {}

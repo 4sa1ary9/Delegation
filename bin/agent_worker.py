@@ -450,6 +450,8 @@ class Session:
         self.pid = None
         self.deadline = time.monotonic() + self.ns.timeout
         discover_deadline = min(self.deadline, time.monotonic() + 60)
+        blocked = None
+        next_check = 0
         while time.monotonic() < discover_deadline:
             if self.pid is None:
                 try:
@@ -465,7 +467,23 @@ class Session:
                     return True
                 if not is_pid_alive(self.pid):
                     fail(f"{AGENT} exited before creating a session.", 1)
+                # First-run prompts can precede the transcript that --watch needs.
+                if "herdr" in self.state and not blocked and time.monotonic() >= next_check:
+                    next_check = time.monotonic() + 1
+                    try:
+                        blocked = herdr.startup_block(self.state)
+                    except OSError as exc:
+                        print(f"{exc}. Waiting for the native transcript.", file=sys.stderr)
+                        next_check = self.deadline
+                    if blocked:
+                        discover_deadline = self.deadline
+                        print(f"STATUS=BLOCKED\nREASON={blocked}\nWORKDIR={self.workdir}\n"
+                              f"HERDR_PANE_ID={self.state['herdr']['pane']}\n"
+                              "Ask the user to review the prompt in Herdr. Waiting for the session.",
+                              file=sys.stderr, flush=True)
             time.sleep(0.3)
+        if blocked:
+            fail(f"STATUS=TIMEOUT\nNo session yet. Check Herdr pane {self.state['herdr']['pane']} before retrying.", 124)
         return False
 
     def launch(self, workdir: str, prompt: str, command: list[str],
@@ -492,6 +510,7 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
 """, encoding="utf-8")
             if self.backend == "herdr":
                 terminal, self.state["herdr"] = herdr.launch(workdir, runner, title)
+                self.state["terminal_id"] = terminal
                 print(f"HERDR_PANE_ID={self.state['herdr']['pane']}", file=sys.stderr, flush=True)
             else:
                 terminal = launch_in_ghostty(workdir, runner, title, self.ns.new_window)
