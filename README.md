@@ -143,7 +143,8 @@ codex-worker --terminal herdr --scene review "$PWD" "检查当前改动，列出
 
 - **一个项目一个工作区**。同一 Git 仓库的子目录和 worktree 复用同一 Workspace，各任务新建 Tab。非 Git 项目按实际路径分组。标签显示 CLI、场景和目录。
 - **终端和对话分开管理**。`HERDR_PANE_ID` 用来定位面板，`SESSION_ID` 用于续接原生对话。运行中的会话始终使用原终端。`--new-window` 仅适用于 Ghostty。
-- **首次打开项目时**，若 Herdr 在会话建立前报告 `BLOCKED`，worker 会在 stderr 提示目录和面板号，等待至 `--timeout`。它只在 Claude 启动受阻时读取该面板的可见文字来识别 `REASON=FOLDER_TRUST`，不保存屏幕内容。请核对目录并自行决定是否信任。确认后原任务继续。
+- **首次打开项目时**，若 Herdr 在会话建立前报告 `BLOCKED`，worker 会在 stderr 提示目录和面板号，等待至 `--timeout`。它只在 Claude 启动受阻时读取该面板的可见文字来识别 `REASON=FOLDER_TRUST`，不保存屏幕内容。
+- **目录信任**默认由你确认。如果你信任所有派发任务的目录，可在 `~/.config/delegation/claude-folder-trust` 写入 `all`。worker 会输出 `ACTION=TRUST_FOLDER`，由使用 Skill 的调用方核对并确认。直接在终端运行 worker 时仍需手动选择。删除该配置可撤销后续代确认授权。
 - **会话建立后**，`--watch` 或 `--status` 可能返回 `BLOCKED`。先查看原面板。收到 `NEEDS_INPUT` 再按问题 ID 回复。Herdr 的状态不能证明任务已经完成。
 - 新会话默认使用 Ghostty。可设置 `DELEGATION_TERMINAL=herdr`，或在 `~/.config/delegation/terminal` 写入一行 `herdr`。单次 `--terminal` 优先。无法连接时不会改派到另一个终端。
 

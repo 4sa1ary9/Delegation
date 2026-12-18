@@ -20,6 +20,18 @@ import herdr_terminal as herdr
 
 
 class HerdrTests(unittest.TestCase):
+    def test_caller_can_only_confirm_opted_in_claude_folder_trust(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \
+                patch.object(shared, "AGENT_BIN", "claude"):
+            policy = Path(home) / ".config/delegation/claude-folder-trust"
+            policy.parent.mkdir(parents=True)
+            self.assertIn("ACTION=ASK_USER", shared.startup_action("FOLDER_TRUST"))
+            policy.write_text("all\n")
+            self.assertIn("ACTION=TRUST_FOLDER", shared.startup_action("FOLDER_TRUST"))
+            self.assertIn("ACTION=ASK_USER", shared.startup_action("STARTUP_PROMPT"))
+            with patch.object(shared, "AGENT_BIN", "codex"):
+                self.assertIn("ACTION=ASK_USER", shared.startup_action("FOLDER_TRUST"))
+
     def test_trust_prompt_before_session_id(self):
         session = shared.Session(argparse.Namespace(timeout=90), None)
         session.workdir = "/project"

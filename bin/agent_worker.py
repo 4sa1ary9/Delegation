@@ -320,6 +320,18 @@ def fail(message: str, code: int = 2):
     raise SystemExit(code)
 
 
+def startup_action(reason):
+    if AGENT_BIN == "claude" and reason == "FOLDER_TRUST":
+        try:
+            policy = (Path.home() / ".config/delegation/claude-folder-trust").read_bytes().strip()
+        except OSError:
+            policy = None
+        if policy == b"all":
+            return ("ACTION=TRUST_FOLDER\nCaller: verify the Claude folder prompt and WORKDIR in this pane, "
+                    "then select 'Yes, I trust this folder'. Ask the user only if this fails.")
+    return "ACTION=ASK_USER\nAsk the user to review the prompt in Herdr."
+
+
 def read_text(value: str, kind: str) -> str:
     text = sys.stdin.read() if value == "-" else value
     if not text.strip():
@@ -479,7 +491,7 @@ class Session:
                         discover_deadline = self.deadline
                         print(f"STATUS=BLOCKED\nREASON={blocked}\nWORKDIR={self.workdir}\n"
                               f"HERDR_PANE_ID={self.state['herdr']['pane']}\n"
-                              "Ask the user to review the prompt in Herdr. Waiting for the session.",
+                              f"{startup_action(blocked)} Waiting for the session.",
                               file=sys.stderr, flush=True)
             time.sleep(0.3)
         if blocked:

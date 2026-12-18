@@ -34,7 +34,7 @@ description: 用户要求或已授权跨 Agent 协作时，委派 Codex、Claude
 
 ## 本机委派期间持续监听
 
-Herdr 启动后每隔几秒查看一次原任务的 stderr，直到出现 `SESSION_ID` 或进程退出。若先收到 `STATUS=BLOCKED`，立即告知用户 `WORKDIR` 和 `HERDR_PANE_ID`，请本人检查面板。`REASON=FOLDER_TRUST` 表示 Claude Code 在等待目录信任确认。保留原任务，不代按键、不重发。没有会话 ID 时不能用 `--watch` 或 `--reply`。
+Herdr 启动后每隔几秒查看一次原任务的 stderr，直到出现 `SESSION_ID` 或进程退出。若先收到 `STATUS=BLOCKED`，保留原任务。Claude Code 同时报告 `REASON=FOLDER_TRUST` 和 `ACTION=TRUST_FOLDER` 时，调用方按 [Claude 指南](guides/claude.md) 直接确认当前目录，失败才告知用户。其他启动阻塞请用户检查 `WORKDIR` 和 `HERDR_PANE_ID`。没有会话 ID 时不能用 `--watch` 或 `--reply`，不要重新派发。
 
 1. 启动后尽快从任务输出读取 `SESSION_ID`。主助手还要并行工作时，立即用同一个 worker 在后台执行 `--watch <ID>`，每个会话只保留一个监听任务。Claude Code 用 Bash 的 `run_in_background: true`，记下任务 ID，收到完成通知就读任务输出。不要只等原命令退出或只看 `-o` 文件。
 2. 每次 `--watch` 只等一个新事件或本轮结束。看到 `NEEDS_INPUT` 或 `MESSAGE`，先接上下一次监听，再处理当前事件。按会话和事件 ID 去重。启动命令和 `--wait` 可能以 20 退出，仍要读取问题和 ID。没有后台能力时，前台分段 `--watch`，超时后接回。
