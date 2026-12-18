@@ -7,8 +7,8 @@
 
 ## Remote Codex
 
-- On `lab`, `~/.local/bin/codex-worker` is installed with `tmux`. Prefer it over bare `codex exec`: sessions stay interactive, show up in `codex resume`, and can be watched live with `ssh -t lab "tmux attach -t <TMUX_SESSION>"`.
-  - Start: `ssh -o BatchMode=yes lab '$HOME/.local/bin/codex-worker <workdir> -' <<'EOF' ... EOF` (or an inline prompt with `ssh -n ... </dev/null`).
+- On a remote host where `~/.local/bin/codex-worker` is installed with `tmux`, prefer it over bare `codex exec`: sessions stay interactive, show up in `codex resume`, and can be watched live with `ssh -t <host> "tmux attach -t <TMUX_SESSION>"`.
+  - Start: `ssh -o BatchMode=yes <host> '$HOME/.local/bin/codex-worker <workdir> -' <<'EOF' ... EOF` (or an inline prompt with `ssh -n ... </dev/null`).
   - Continue, inspect or reply: `--resume <SESSION_ID> <workdir> "<prompt>"`, `--last <workdir> "<prompt>"`, `--list [workdir]`, `--skills`, `--reply <SESSION_ID> "<answer>"` (on `STATUS=NEEDS_INPUT`), plus `--full`, `--readonly` and `--close`.
 - On hosts without `codex-worker`, run `ssh -n -o BatchMode=yes <host> 'cd <workdir> && timeout <sec> codex exec [-s workspace-write] "<prompt>" </dev/null'`; continue with `codex exec resume <session_id> "<prompt>" </dev/null`.
 - Invoke Codex skills as `$name`. Review `git diff` on the remote host.

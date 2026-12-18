@@ -51,12 +51,12 @@ def save_session_state(session_id: str, data: dict) -> None:
 
 
 @contextmanager
-def session_lock(sid):
+def session_lock(sid, *, wait=False):
     locks = STATE_DIR / ".locks"
     locks.mkdir(parents=True, exist_ok=True)
     with (locks / sid).open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             fail(f"STATUS=BUSY\nSESSION_ID={sid}", 21)
         yield
@@ -620,7 +620,7 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
         # Recheck under the submit lock so concurrent watchers cannot claim the same ID.
         if all(key in self.state.get("delivered", []) for key in self.events):
             return {}
-        with session_lock(self.id):
+        with session_lock(self.id, wait=True):
             self.reload_turn()
             delivered = self.state.setdefault("delivered", [])
             claimed = {}
@@ -721,7 +721,7 @@ exec {" ".join(zsh_quote(p) for p in command)} "$PROMPT_CONTENT"{suffix}
             warnings = audit(self.state["scene"], self.state["before"], self.state["workdir"])
         if not ns.status and (ns.close or (status != "complete" and not self.state.get("failure"))
                               or self.state["before"] is not None):
-            with session_lock(self.id):
+            with session_lock(self.id, wait=True):
                 self.reload_turn()
                 if self.state["before"] is not None:
                     self.state.update(warnings=warnings, before=None)

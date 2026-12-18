@@ -201,6 +201,24 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, 21)
             self.assertEqual(shared.load_session_state("s"), {"token": "next"})
 
+    def test_parallel_readers_wait_for_each_other_at_turn_end(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        ns = argparse.Namespace(status=None, wait="s", timeout=2, output=None, close=False)
+        with patch.object(shared, "STATE_DIR", self.home), patch("sys.stdout", new_callable=io.StringIO):
+            shared.save_session_state("s", dict(token="turn", cursor=0, scene="work", before={}, workdir=str(self.home)))
+            session = codex["CodexSession"](ns, "s")
+            ready = Event()
+            with patch.object(session, "locate"), patch.object(session, "poller", return_value=lambda: ("complete", "ok", None)), \
+                    patch.object(shared, "audit", side_effect=lambda *args: ready.set() or []), ThreadPoolExecutor(1) as pool:
+                with shared.session_lock("s"):
+                    result = pool.submit(session.observe)
+                    self.assertTrue(ready.wait(2))
+                    shared.save_session_state("s", dict(session.state, delivered=["earlier"]))
+                self.assertEqual(result.result(timeout=2), 0)
+            self.assertEqual(shared.load_session_state("s")["delivered"], ["earlier"])
+
     def test_claude_tool_result_clears_only_matching_question(self):
         append(self.path, {"type": "assistant", "message": {"content": [
             dict(type="tool_use", name="AskUserQuestion", id=q) for q in ("a", "b")]}})

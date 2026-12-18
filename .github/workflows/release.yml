@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Package and test the tagged archive
+        shell: bash
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a version tag such as v0.1.0"
+            exit 1
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          ./scripts/package.sh "$version"
+          tar -xzf "dist/delegation-$version.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/delegation-$version"
+          test -f tests/test_install.py
+          python3 -B -m unittest discover -s tests
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/delegation-${GITHUB_REF_NAME#v}.tar.gz" \
+            --draft --verify-tag --generate-notes --title "Delegation $GITHUB_REF_NAME"
