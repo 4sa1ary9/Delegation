@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""opencode-worker: Launch and coordinate interactive OpenCode CLI inside the existing
+Ghostty instance (single Dock icon, session history visible, Vibe Island tracked).
+
+Usage:
+  opencode-worker <workdir> "<prompt>"
+  opencode-worker <workdir> - <<'EOF' ... EOF
+  opencode-worker --resume <SESSION_ID> <workdir> "<prompt>"
+  opencode-worker --last <workdir> "<prompt>"
+  opencode-worker --watch <SESSION_ID>
+  opencode-worker --reply <SESSION_ID> [--question-id <ID>] "<answer>"
+  opencode-worker --list [workdir]
+  opencode-worker --skills
+"""
+
+import json
+import sqlite3
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+from agent_worker import (
+    visible_entries, Session, WAITING, db_rows, fail, list_sessions, parse_args,
+    recent_sessions, worker_parser,
+)
+
+OPENCODE_CONFIG_DIR = Path.home() / ".config" / "opencode"
+OPENCODE_DB = Path.home() / ".local" / "share" / "opencode" / "opencode.db"
+
+
+def query_sessions(workdir: str | None = None, limit: int = 15) -> list[tuple]:
+    rows = db_rows(OPENCODE_DB, """
+        SELECT id, directory, title, time_updated FROM session_v2
+        WHERE parent_id IS NULL AND time_archived IS NULL
+        ORDER BY time_updated DESC LIMIT 200
+    """)
+    return recent_sessions(rows, workdir, limit, time_scale=1000)
+
+
+def latest_message(session_id: str) -> tuple[int, str | None]:
+    rows = db_rows(OPENCODE_DB, """
+        SELECT seq, type FROM session_message
+        WHERE session_id = ? ORDER BY seq DESC LIMIT 1
+    """, (session_id,))
+    return rows[0] if rows else (0, None)
+
+
+def part_data(raw) -> dict:
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def parse_turn_state(db, session_id: str, start_seq: int, events=None):
+    if events is None:
+        events = {}
+    events.clear()
+    params = (session_id, start_seq)
+    idle = db.execute("""
+        SELECT data, seq FROM session_message
+        WHERE session_id = ? AND seq > ? AND type = 'idle'
+        ORDER BY seq ASC LIMIT 1
+    """, params).fetchone()
+    if not idle or idle[0] is None:
+        tools = db.execute("""
+            SELECT p.call_id, p.data, m.id, p.ordinal FROM session_message m
+            JOIN session_part p ON p.message_id = m.id
+            WHERE m.session_id = ? AND m.seq > ? AND p.type = 'tool'
+            ORDER BY p.time_created, p.ordinal
+        """, params)
+        for cid, raw, mid, ordinal in tools:
+            part = part_data(raw)
+            state = part.get("state") or {}
+            if part.get("name") == "question" and state.get("status") in ("running", "pending"):
+                questions = json.dumps(state.get("input") or {}, ensure_ascii=False)
+                ref = cid or part.get("id") or f"{mid}-{ordinal}"
+                events[ref] = ("needs_input", questions)
+        if events:
+            ref, (_, body) = next(iter(events.items()))
+            return "needs_input", body, ref
+        return WAITING
+
+    result = part_data(idle[0])
+    outcome = result.get("outcome")
+    if outcome in ("error", "failed") and result.get("error"):
+        return "error", str(result["error"]), None
+
+    # Stop after the newest assistant message with nonempty text.
+    parts = db.execute("""
+        SELECT m.id, p.data FROM session_message m
+        JOIN session_part p ON p.message_id = m.id
+        WHERE m.session_id = ? AND m.seq > ? AND m.seq < ? AND m.type = 'assistant' AND p.type = 'text'
+        ORDER BY m.seq DESC, p.time_created, p.ordinal
+    """, (*params, idle[1]))
+    texts = []
+    message_id = None
+    for mid, raw in parts:
+        if texts and mid != message_id:
+            break
+        text = part_data(raw).get("text")
+        if text:
+            message_id = mid
+            texts.append(text)
+    reply = "\n".join(texts).strip()
+    if outcome in ("error", "failed"):
+        return "error", reply or f"[{outcome}]", None
+    if outcome == "aborted":
+        return "aborted", reply or "[aborted]", None
+    return "complete", reply, None
+
+
+def form_answer(form, questions, text):
+    fields = form["fields"]
+    lines = text.strip().splitlines()
+    if len(fields) != len(questions) or len(lines) != len(fields):
+        fail("provide one answer per question in the active form")
+    answer = {}
+    for field, question, line in zip(fields, questions, lines):
+        if field["type"] not in ("string", "multiselect") or field.get("hidden") or field.get("when"):
+            fail("unsupported form, answer in the original tab")
+        if question.get("question") not in (field.get("title"), field.get("description"), form.get("title")):
+            fail("the form no longer matches the question")
+        choices = field.get("options") or []
+        multiple = field["type"] == "multiselect"
+        values = []
+        for token in line.split(",") if multiple else [line]:
+            token = token.strip()
+            match = next((o for o in choices if token == o["label"]), None)
+            if not match and token.isdecimal() and 1 <= int(token) <= len(choices):
+                match = choices[int(token) - 1]
+            if not token or (not match and choices and not field.get("custom")):
+                fail("unknown option, check the original question")
+            values.append(match["value"] if match else token)
+        answer[field["key"]] = values if multiple else values[0]
+    return answer
+
+
+class OpenCodeSession(Session):
+    defaults = {"no_auto": False}
+
+    def locate(self):
+        rows = db_rows(OPENCODE_DB, "SELECT directory FROM session_v2 WHERE id = ? AND parent_id IS NULL", (self.id,))
+        if not rows:
+            fail(f"session not found: {self.id}")
+        return rows[0][0]
+
+    def send(self, text, questions):
+        if not questions:
+            return super().send(text, questions)
+        endpoint = f"/api/session/{self.id}/form"
+        try:
+            result = subprocess.run(["opencode", "api", "GET", endpoint], cwd=self.workdir,
+                                    capture_output=True, text=True, timeout=10, check=True)
+            forms = json.loads(result.stdout)["data"]
+            if len(forms) != 1 or forms[0]["sessionID"] != self.id:
+                fail("no unique active form, check the original tab")
+            form = forms[0]
+            answer = form_answer(form, json.loads(questions)["questions"], text)
+            result = subprocess.run(["opencode", "api", "POST", f"{endpoint}/{form['id']}/reply",
+                                     "--data", json.dumps({"answer": answer})], cwd=self.workdir,
+                                    capture_output=True, timeout=10)
+            return result.returncode == 0
+        except (subprocess.SubprocessError, ValueError, KeyError, TypeError):
+            fail("could not confirm OpenCode form, check the original tab", 1)
+
+    def idle(self):
+        return latest_message(self.id)[1] == "idle"
+
+    def cursor(self):
+        seq, kind = latest_message(self.id)
+        if not kind:
+            fail("cannot read OpenCode message position")
+        return seq
+
+    def poller(self):
+        if not hasattr(self, "db"):
+            self.db = sqlite3.connect(f"{OPENCODE_DB.as_uri()}?mode=ro", uri=True, timeout=3)
+        db = self.db
+        version, result = None, WAITING
+
+        def poll():
+            nonlocal version, result
+            try:
+                current = db.execute("PRAGMA data_version").fetchone()[0]
+                if version != current:
+                    result = parse_turn_state(db, self.id, self.state["cursor"], self.events)
+                    version = current
+                return result
+            except sqlite3.Error as e:
+                return "error", str(e), None
+
+        return poll
+
+    def activity(self):
+        last = self.db.execute("""
+            SELECT p.data FROM session_part p JOIN session_message m ON p.message_id=m.id
+            WHERE m.session_id=? AND m.seq>? AND p.type='tool'
+            ORDER BY m.seq DESC, p.ordinal DESC LIMIT 1
+        """, (self.id, self.state["cursor"])).fetchone()
+        tool = part_data(last[0]).get("name") if last else None
+        return f" last_tool={tool}" if tool else ""
+
+    def close_reader(self):
+        if hasattr(self, "db"):
+            self.db.close()
+
+    def start(self, prompt, settings):
+        sid = self.id or "ses_" + uuid.uuid4().hex[:26]
+        flags = [] if settings["no_auto"] else ["--auto"]
+
+        def discover():
+            rows = db_rows(OPENCODE_DB, "SELECT directory FROM session_v2 WHERE id = ? AND parent_id IS NULL", (sid,))
+            if rows and rows[0][0] and Path(rows[0][0]).resolve() == Path(self.workdir):
+                return sid
+            return None
+
+        self.launch(self.workdir, prompt, ["opencode", *flags, "-s", sid, "-p"],
+                    None if self.id else discover, "OpenCode session not found, check Ghostty.")
+
+
+def cmd_list_skills() -> int:
+    roots = OPENCODE_CONFIG_DIR / "skills", Path.home() / ".agents" / "skills", Path.home() / ".claude" / "skills"
+    found = [f"{p.name}  ({p.parent})" for p in visible_entries(*roots) if p.is_dir() or p.is_symlink()]
+    for p in visible_entries(OPENCODE_CONFIG_DIR / "plugins"):
+        if p.name not in ("package.json", "node_modules"):
+            found.append(f"plugin:{p.name}  ({p.parent})")
+    print("\n".join(found) or "No OpenCode skills or plugins found.")
+    return 0
+
+
+def main() -> int:
+    parser = worker_parser("List recent OpenCode sessions (optional workdir)",
+                           "List installed OpenCode skills and plugins")
+    parser.add_argument("--no-auto", action="store_true", default=None, help="Disable --auto permission approval")
+    ns = parse_args(parser)
+
+    if ns.skills:
+        return cmd_list_skills()
+
+    if ns.list:
+        wd = ns.args[0] if ns.args else None
+        return list_sessions(query_sessions(wd, ns.limit), "No active OpenCode sessions found.")
+
+    return OpenCodeSession.run(parser, ns, query_sessions)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

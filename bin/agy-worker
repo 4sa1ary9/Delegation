@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""agy-worker: run interactive Antigravity (Gemini) CLI in a Ghostty tab, like a person would,
+and print the final reply. Same interface as codex-worker / claude-worker / opencode-worker.
+
+Usage:
+  agy-worker <workdir> "<prompt>"
+  agy-worker <workdir> - <<'EOF' ... EOF
+  agy-worker --resume <SESSION_ID> <workdir> "<prompt>"
+  agy-worker --last <workdir> "<prompt>"
+  agy-worker --watch <SESSION_ID>
+  agy-worker --reply <SESSION_ID> [--question-id <ID>] "<answer>"
+  agy-worker --list [workdir]
+  agy-worker --models
+  agy-worker --skills
+"""
+
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from urllib.parse import unquote
+from contextlib import closing
+from datetime import datetime
+from pathlib import Path
+
+from agent_worker import (
+    JsonlTurn, Session, WAITING, as_quote, fail, list_sessions, load_session_state,
+    parse_args, reverse_records, visible_entries, worker_parser,
+)
+
+AGY_HOME = Path.home() / ".gemini" / "antigravity-cli"
+BRAIN_DIR = AGY_HOME / "brain"
+SUMMARIES_DB = AGY_HOME / "conversation_summaries.db"
+
+
+def transcript_path(session_id: str) -> Path:
+    # transcript.jsonl truncates long replies; the _full file keeps them whole.
+    return BRAIN_DIR / session_id / ".system_generated" / "logs" / "transcript_full.jsonl"
+
+
+def last_step(path: Path) -> tuple[dict, bool]:
+    """A reply can finish the previous user turn without another USER_INPUT."""
+    last = {}
+    try:
+        for step in reverse_records(path):
+            if not last:
+                last = step
+            if step.get("type") == "USER_INPUT":
+                return last, True
+    except OSError:
+        pass
+    return last, False
+
+
+def turn_state(last: dict):
+    if last.get("type") == "ERROR_MESSAGE":
+        if re.search(r"API error \(attempt \d+\)", str(last.get("error"))):
+            return WAITING
+        return "error", str(last.get("error") or "Antigravity error"), None
+    if last.get("status") == "CANCELED":
+        return "aborted", "", None
+    if last.get("type") != "PLANNER_RESPONSE" or last.get("status") != "DONE":
+        return WAITING
+    if not last.get("tool_calls"):
+        return "complete", str(last.get("content") or "").strip(), None
+    questions = pending_questions(last)
+    if questions:
+        return "needs_input", json.dumps(questions, ensure_ascii=False), last.get("step_index", "ask_question")
+    return WAITING
+
+
+class AgyTurn(JsonlTurn):
+    def reset(self):
+        self.has_input = False
+
+    def consume(self, records):
+        last = None
+        for step in records:
+            self.events.clear()
+            if step.get("type") == "USER_INPUT":
+                self.has_input = True
+            last = step
+            if step.get("tool_calls"):
+                self.activity = step["tool_calls"][-1].get("name")
+            if self.has_input and turn_state(step)[0] in ("complete", "aborted"):
+                return turn_state(step)
+        if not last or not (self.has_input or last.get("type") == "ERROR_MESSAGE"):
+            return self.result
+        status, body, ref = turn_state(last)
+        if status == "needs_input":
+            if ref == "ask_question":
+                ref = f"step-{self.offset}"
+            self.events[str(ref)] = (status, body)
+        return status, body, ref
+
+
+def pending_questions(last: dict) -> list[dict]:
+    """Questions of an ask_question call still waiting on the user (it is the last step until answered)."""
+    if last.get("type") != "PLANNER_RESPONSE" or last.get("status") != "DONE":
+        return []
+    return [q for c in last.get("tool_calls") or [] if c.get("name") == "ask_question"
+            for q in (c.get("args") or {}).get("questions") or []]
+
+
+def answer_keys(questions: list[dict], answer: str) -> list[tuple[str, str]]:
+    """Keystrokes for Antigravity's question picker: one answer line per question, each an option's
+    number or text (comma-separated for multi-select); any other text goes in the write-in row."""
+    lines = [" ".join(answer.split())] if len(questions) == 1 else [l.strip() for l in answer.splitlines() if l.strip()]
+    if len(lines) != len(questions):
+        raise ValueError(f"{len(questions)} questions are waiting; give one answer line per question")
+    keys: list[tuple[str, str]] = []
+    for q, line in zip(questions, lines):
+        options = [re.sub(r"^\(Recommended\)\s*", "", str(o)).strip() for o in q.get("options") or []]
+
+        def index(token: str) -> int | None:
+            token = re.sub(r"^\(Recommended\)\s*", "", token.strip())
+            if token.isdigit() and 1 <= int(token) <= len(options):
+                return int(token) - 1
+            return options.index(token) if token in options else None
+
+        picks = [index(line)]
+        if q.get("is_multi_select") and picks[0] is None:
+            picks = [index(t) for t in line.split(",")]
+        if None in picks:
+            # shortcut: a multi-select write-in replaces the choices; split it if that ever matters.
+            keys += [("key", "arrowDown")] * len(options) + [("key", "enter"), ("text", line), ("key", "enter")]
+        elif q.get("is_multi_select"):
+            at = 0
+            for i in sorted(set(picks)):
+                keys += [("key", "arrowDown")] * (i - at) + [("key", "space")]
+                at = i
+            keys.append(("key", "enter"))
+        else:
+            keys += [("key", "arrowDown")] * picks[0] + [("key", "enter")]
+    return keys
+
+
+def send_keys_to_ghostty_terminal(terminal_id: str, pid: int, keys: list[tuple[str, str]]) -> bool:
+    steps = []
+    for kind, value in keys:
+        steps.append(f'if pid of trm is not {pid} then error "foreground process changed"')
+        steps.append(f"input text {as_quote(value)} to trm" if kind == "text" else f"send key {as_quote(value)} to trm")
+        steps.append(f"delay {0.5 if value == 'enter' else 0.2}")
+    script = (f'with timeout of 60 seconds\ntell application "Ghostty"\nset trm to terminal id {as_quote(terminal_id)}\n'
+              + "\n".join(steps) + "\nend tell\nend timeout")
+    return subprocess.run(["osascript", "-e", script], capture_output=True).returncode == 0
+
+
+def query_sessions(workdir: str | None, limit: int, session_id=None) -> list[tuple[str, str, str, str]]:
+    sql = ("SELECT conversation_id, last_modified_time, workspace_uris, title, preview "
+           "FROM conversation_summaries WHERE (? IS NULL OR conversation_id = ?) "
+           "ORDER BY last_modified_time DESC LIMIT 200")
+    uri = SUMMARIES_DB.as_uri()
+    try:
+        with closing(sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=3)) as db:
+            rows = db.execute(sql, (session_id, session_id)).fetchall()
+    except sqlite3.Error:
+        # Without a running agy the WAL side files may be gone.
+        with closing(sqlite3.connect(f"{uri}?immutable=1", uri=True)) as db:
+            rows = db.execute(sql, (session_id, session_id)).fetchall()
+    real_wd = os.path.realpath(workdir) if workdir else None
+    results = []
+    for sid, updated, uris, title, preview in rows:
+        # Interactive sessions leave workspace_uris empty; fall back to the workdir this worker saved.
+        uri = (json.loads(uris or "[]") or [""])[0]
+        cwd = unquote(uri.removeprefix("file://")) or load_session_state(sid).get("workdir", "")
+        if real_wd and (not cwd or os.path.realpath(cwd) != real_wd):
+            continue
+        label = " ".join((title or preview or "").split())[:72]
+        local = datetime.fromisoformat(updated).astimezone().strftime("%Y-%m-%d %H:%M")
+        results.append((sid, local, cwd, label))
+        if len(results) >= limit:
+            break
+    return results
+
+
+def cmd_list_skills() -> int:
+    roots = Path.home() / ".gemini" / "config" / "skills", Path.home() / ".agents" / "skills"
+    found = [f"{p.name}  ({p.parent})" for p in visible_entries(*roots)]
+    print("\n".join(found) or "No Antigravity skills found.")
+    return 0
+
+
+class AgySession(Session):
+    defaults = {"mode": None, "model": None, "effort": None}
+
+    def locate(self):
+        self.path = transcript_path(self.id)
+        if not self.path.exists():
+            fail(f"conversation not found: {self.id}")
+        rows = query_sessions(None, 1, self.id)
+        return rows[0][2] if rows else None
+
+    reader = AgyTurn
+
+    def idle(self):
+        last, had_input = last_step(self.path)
+        return had_input and turn_state(last)[0] in ("complete", "aborted", "error")
+
+    def send(self, text, questions):
+        if questions:
+            try:
+                keys = answer_keys(json.loads(questions), text)
+            except ValueError as e:
+                fail(str(e))
+        else:
+            # A literal newline blocks submission in agy's live input box.
+            if "\n" in text.rstrip("\n"):
+                text = "按以下 JSON 字符串解码后的原文执行，保留换行与缩进 " + json.dumps(text, ensure_ascii=False)
+            keys = [("text", text.rstrip("\n")), ("key", "enter")]
+        return send_keys_to_ghostty_terminal(self.terminal, os.getpgid(self.pid), keys)
+
+    def start(self, prompt, settings):
+        flags = ["--mode", settings["mode"]] if settings["mode"] else ["--dangerously-skip-permissions"]
+        for name in ("model", "effort"):
+            if settings[name]:
+                flags += ["--" + name, settings[name]]
+        if self.id:
+            self.launch(self.workdir, prompt, ["agy", "--conversation", self.id, *flags, "-i"], None,
+                        "could not resume Antigravity")
+            return
+        with tempfile.TemporaryDirectory(prefix="agy-worker-") as tmp:
+            log = Path(tmp) / "cli.log"
+
+            def discover():
+                if not log.exists():
+                    return None
+                match = re.search(r"Starting conversation update stream for ([0-9a-f-]{36})", log.read_text(errors="replace"))
+                if match:
+                    self.path = transcript_path(match[1])
+                    if self.path.exists():
+                        return match[1]
+                return None
+
+            self.launch(self.workdir, prompt, ["agy", "--log-file", str(log), *flags, "-i"], discover,
+                        "could not identify Antigravity session, check Ghostty")
+
+
+def main() -> int:
+    parser = worker_parser("List recent conversations (optional workdir)", "List installed skills")
+    parser.add_argument("--models", action="store_true", help="List available models")
+    parser.add_argument("-m", "--model", help="Override model")
+    parser.add_argument("-e", "--effort", choices=["low", "medium", "high", "xhigh", "max"], help="Reasoning effort")
+    parser.add_argument("--mode", choices=["auto", "accept-edits", "plan"],
+                        help="Execution mode (default: full permissions via --dangerously-skip-permissions)")
+    ns = parse_args(parser)
+
+    if ns.models:
+        return subprocess.run(["agy", "models"]).returncode
+    if ns.skills:
+        return cmd_list_skills()
+    if ns.list:
+        wd = os.path.abspath(os.path.expanduser(ns.args[0])) if ns.args else None
+        return list_sessions(query_sessions(wd, ns.limit))
+
+    return AgySession.run(parser, ns, query_sessions)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

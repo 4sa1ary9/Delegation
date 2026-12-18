@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""codex-worker: Launch and coordinate interactive Codex CLI inside the existing
+Ghostty instance (single Dock icon, `codex resume` visible, Vibe Island tracked).
+
+Usage:
+  codex-worker <workdir> "<prompt>"
+  codex-worker <workdir> - <<'EOF' ... EOF
+  codex-worker --resume <SESSION_ID> <workdir> "<prompt>"
+  codex-worker --last <workdir> "<prompt>"
+  codex-worker --watch <SESSION_ID>
+  codex-worker --reply <SESSION_ID> [--question-id <ID>] "<answer>"
+  codex-worker --list [workdir]
+  codex-worker --skills
+"""
+
+import glob
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+from agent_worker import (
+    visible_entries, JsonlTurn, Session, WAITING, db_rows, fail, list_sessions, parse_args,
+    recent_sessions, reverse_records, worker_parser,
+)
+
+CODEX_HOME = Path.home() / ".codex"
+SESSIONS_DIR = CODEX_HOME / "sessions"
+STATE_DB = CODEX_HOME / "state_5.sqlite"
+CONFIG_TOML = CODEX_HOME / "config.toml"
+
+QUESTION_TOOLS = {"request_user_input", "request_user_input_async"}
+
+
+def query_sessions(workdir: str | None = None, limit: int = 15) -> list[tuple]:
+    rows = db_rows(STATE_DB, """
+        SELECT id, cwd, title, updated_at FROM threads
+        WHERE archived = 0 AND source != 'exec' AND source NOT LIKE '{%'
+        ORDER BY updated_at DESC LIMIT 200
+    """)
+    return recent_sessions(rows, workdir, limit)
+
+
+def cmd_list_skills() -> int:
+    roots = CODEX_HOME / "skills", Path.home() / ".agents" / "skills"
+    found = [f"${p.name}  ({p.parent})" for p in visible_entries(*roots) if p.is_dir() or p.is_symlink()]
+    if CONFIG_TOML.exists():
+        text = CONFIG_TOML.read_text(encoding="utf-8", errors="replace")
+        for m in re.finditer(r'\[plugins\."([^"]+)"\]\s*\n\s*enabled\s*=\s*true', text):
+            found.append(f"plugin:{m.group(1)}  (enabled in config.toml)")
+    print("\n".join(found) or "No Codex skills or enabled plugins found.")
+    return 0
+
+
+def find_rollout_for_session(session_id: str) -> tuple[Path | None, str | None]:
+    rows = db_rows(STATE_DB, "SELECT rollout_path, cwd FROM threads WHERE id = ?", (session_id,), timeout=2)
+    if rows and rows[0][0] and Path(rows[0][0]).exists():
+        return Path(rows[0][0]), rows[0][1]
+    path = next(SESSIONS_DIR.rglob(f"*{glob.escape(session_id)}.jsonl"), None)
+    return (path, read_session_meta(path)[1]) if path else (None, None)
+
+
+def snapshot_rollout_files() -> set[Path]:
+    return set(SESSIONS_DIR.rglob("rollout-*.jsonl"))
+
+
+def read_session_meta(path: Path) -> tuple[str | None, str | None, str | None]:
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as f:
+            for _ in range(10):
+                line = f.readline()
+                if not line:
+                    break
+                obj = json.loads(line)
+                if obj.get("type") == "session_meta":
+                    p = obj.get("payload", {})
+                    return p.get("id"), p.get("cwd"), p.get("originator")
+    except (OSError, ValueError):
+        pass
+    return None, None, None
+
+
+def find_new_rollout(existing: set[Path], workdir: str, marker: str) -> tuple[Path | None, str | None]:
+    added = snapshot_rollout_files() - existing
+    for path in added:
+        sid, cwd, origin = read_session_meta(path)
+        if not (sid and origin == "codex-tui" and cwd and os.path.realpath(cwd) == workdir):
+            continue
+        try:
+            with path.open("rb") as f:
+                for line in f:
+                    if marker.encode() not in line:
+                        continue
+                    payload = (json.loads(line).get("payload") or {})
+                    if payload.get("role") == "user" and marker in str(payload.get("content")):
+                        return path, sid
+        except (OSError, ValueError):
+            continue
+    return None, None
+
+
+class CodexTurn(JsonlTurn):
+    def reset(self):
+        self.text = ""
+        self.async_ids = set()
+        self.turn_id = None
+
+    legacy = False
+
+    def consume_reply(self, payload):
+        content = payload.get("content") or []
+        if isinstance(content, list):
+            content = "\n".join(part.get("text", "") for part in content
+                                if isinstance(part, dict) and part.get("type") == "input_text")
+        if not isinstance(content, str):
+            return
+        text = content.strip()
+        tag = "<send_user_message_question_reply>"
+        if text.startswith(tag):
+            try:
+                answers = json.loads(text[len(tag):].removesuffix("</send_user_message_question_reply>"))
+                for answer in answers:
+                    name, cid, _ = json.loads(answer["questionItemId"])
+                    if name in QUESTION_TOOLS and self.events.get(cid, (None,))[0] == "needs_input":
+                        self.events.pop(cid)
+            except (ValueError, KeyError, TypeError):
+                if text == tag and len(self.events) == 1 and next(iter(self.events)) in self.async_ids:
+                    self.events.clear()
+        elif match := re.match(r"^\[delegation-reply:([\w-]+)\]", text):
+            if match[1] in self.async_ids:
+                self.events.pop(match[1], None)
+        elif self.legacy and text and self.turn_id and len(self.events) == 1:
+            # Old workers sent untagged text. Only infer a reply for a lone same-turn prompt.
+            meta = payload.get("internal_chat_message_metadata_passthrough") or {}
+            if (meta.get("turn_id") == self.turn_id and meta.get("content_item_kinds") == ["user.text"]
+                    and next(iter(self.events)) in self.async_ids):
+                self.events.clear()
+
+    def consume(self, records):
+        for obj in records:
+            payload = obj.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            kind = payload.get("type")
+            if obj.get("type") == "response_item":
+                cid = payload.get("call_id")
+                if kind in ("function_call", "custom_tool_call"):
+                    self.activity = payload.get("name")
+                if kind == "message" and payload.get("role") == "assistant":
+                    texts = [part["text"] for part in payload.get("content") or [] if isinstance(part, dict)
+                             and part.get("type") in ("output_text", "text") and part.get("text")]
+                    self.text = "\n".join(texts).strip() or self.text
+                elif cid and kind in ("function_call", "custom_tool_call"):
+                    args = payload.get("arguments") or payload.get("input") or "{}"
+                    if self.activity in QUESTION_TOOLS:
+                        self.events[cid] = ("needs_input", args)
+                        if self.activity == "request_user_input_async":
+                            self.async_ids.add(cid)
+                    elif self.activity == "send_message_to_user_async":
+                        try:
+                            args = json.loads(args)["message"]
+                        except (ValueError, KeyError, TypeError):
+                            pass
+                        self.events[cid] = ("message", args)
+                elif cid in self.events and kind in ("function_call_output", "custom_tool_call_output"):
+                    try:
+                        result = json.loads(payload.get("output") or "{}")
+                    except (TypeError, ValueError):
+                        result = None
+                    if not isinstance(result, dict) or not result.get("accepted"):
+                        self.events.pop(cid)
+                elif kind == "message" and payload.get("role") == "user":
+                    self.consume_reply(payload)
+            elif obj.get("type") == "event_msg":
+                if kind == "task_started" and not self.turn_id:
+                    self.turn_id = payload.get("turn_id")
+                if self.turn_id and payload.get("turn_id") not in (None, self.turn_id):
+                    continue
+                if kind == "error" and not payload.get("will_retry"):
+                    return "error", payload.get("message") or "Codex error", None
+                if kind == "task_complete":
+                    err = payload.get("error")
+                    if err:
+                        return "error", err.get("message") if isinstance(err, dict) else str(err), None
+                    return "complete", payload.get("last_agent_message") or self.text, None
+                if kind == "turn_aborted":
+                    reason = payload.get("reason") or "turn_aborted"
+                    return "aborted", self.text or f"[{reason}]", None
+        for cid, (kind, body) in self.events.items():
+            if kind == "needs_input":
+                return kind, body, cid
+        return WAITING
+
+
+def session_is_idle(path: Path) -> bool:
+    try:
+        for obj in reverse_records(path):
+            if obj.get("type") == "event_msg":
+                kind = (obj.get("payload") or {}).get("type")
+                if kind in ("task_started", "task_complete", "turn_aborted"):
+                    return kind != "task_started"
+    except OSError:
+        return False
+    return True
+
+
+class CodexSession(Session):
+    reader = CodexTurn
+    defaults = {"sandbox": "workspace-write", "approval": "never", "model": None}
+
+    def locate(self):
+        self.path, cwd = find_rollout_for_session(self.id)
+        if not self.path or read_session_meta(self.path)[0] != self.id:
+            fail(f"session rollout not found for {self.id}")
+        return cwd
+
+    def poller(self):
+        poll = super().poller()
+        self.turn.legacy = "answered" in self.state
+        self.async_ids = self.turn.async_ids
+        return poll
+
+    def send(self, text, questions):
+        if questions and self.reply_id in self.turn.async_ids:
+            text = f"[delegation-reply:{self.reply_id}] {text}"
+        return super().send(text, questions)
+
+    def idle(self):
+        return session_is_idle(self.path)
+
+    def start(self, prompt, settings):
+        flags = ["-s", settings["sandbox"], "-a", settings["approval"]]
+        if settings["model"]:
+            flags.extend(["-m", settings["model"]])
+        if self.id:
+            command = ["codex", "resume", *flags, self.id]
+            discover = None
+        else:
+            existing = snapshot_rollout_files()
+            marker = f"[delegation:{self.state['token']}]"
+            prompt = f"{prompt.rstrip()}\n\n{marker}"
+            command = ["codex", *flags, "-C", self.workdir]
+
+            def discover():
+                self.path, sid = find_new_rollout(existing, self.workdir, marker)
+                return sid
+
+        self.launch(self.workdir, prompt, command, discover, "Codex session not identified, check Ghostty for startup prompts.")
+
+
+def main() -> int:
+    parser = worker_parser("List recent interactive Codex sessions (optional workdir)",
+                           "List installed Codex skills and enabled plugins")
+    parser.add_argument("-m", "--model", help="Override model (default: ~/.codex/config.toml)")
+    sandbox = parser.add_mutually_exclusive_group()
+    sandbox.add_argument(
+        "-s",
+        "--sandbox",
+        choices=["read-only", "workspace-write", "danger-full-access"],
+        help="Sandbox policy (default: workspace-write)",
+    )
+    sandbox.add_argument("--full", action="store_true", help="Shortcut for -s danger-full-access (browser/network)")
+    sandbox.add_argument("--readonly", action="store_true", help="Shortcut for -s read-only (audit/review)")
+    parser.add_argument(
+        "-a",
+        "--approval",
+        choices=["never", "on-request"],
+        help="Approval policy (default: never)",
+    )
+    ns = parse_args(parser)
+
+    if ns.skills:
+        return cmd_list_skills()
+
+    if ns.list:
+        wd = ns.args[0] if ns.args else None
+        return list_sessions(query_sessions(wd, ns.limit), "No active interactive Codex sessions found.")
+
+    if ns.full:
+        ns.sandbox = "danger-full-access"
+    elif ns.readonly:
+        ns.sandbox = "read-only"
+
+    return CodexSession.run(parser, ns, query_sessions)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

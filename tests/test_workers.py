@@ -1,0 +1,392 @@
+"""Offline regressions for session ownership, bounded replay and handover."""
+
+import argparse
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+BIN = Path(__file__).resolve().parents[1] / "bin"
+sys.path.insert(0, str(BIN))
+import agent_worker as shared
+from worker_scenes import audit, brief, snapshot
+
+codex, claude, agy, opencode = (runpy.run_path(str(BIN / f"{name}-worker"))
+                               for name in ("codex", "claude", "agy", "opencode"))
+
+
+def event(kind, **fields):
+    return {"type": "event_msg", "payload": dict(type=kind, **fields)}
+
+
+def item(kind, **fields):
+    return {"type": "response_item", "payload": dict(type=kind, **fields)}
+
+
+def append(path, *rows):
+    with path.open("a") as stream:
+        for row in rows:
+            print(json.dumps(row), file=stream)
+
+
+class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        errors = patch("sys.stderr", new_callable=io.StringIO)
+        errors.start()
+        self.addCleanup(errors.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.path = self.home / "history.jsonl"
+
+    def cli(self, agent, *args):
+        return subprocess.run([sys.executable, "-B", BIN / (agent + "-worker"), *args],
+                              env={"HOME": str(self.home), "PATH": os.environ["PATH"], "DELEGATION_CHILD": "1"},
+                              capture_output=True, text=True, timeout=5)
+
+    def test_resume_wait_without_sending_and_ignore_later_turn(self):
+        sid = "session"
+        path = self.home / ".claude/projects/project/session.jsonl"
+        path.parent.mkdir(parents=True)
+        append(path, {"type": "user", "cwd": str(self.home), "message": {"content": "old"}})
+        cursor = path.stat().st_size
+        append(path, {"type": "user", "message": {"content": "new"}})
+        state = self.home / ".local/state/claude-worker/session.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps(dict(workdir=str(self.home), pid=None, token="t", cursor=cursor,
+                                         scene=None, before=None)))
+        self.assertIn("STATUS=RUNNING", self.cli("claude", "--status", sid).stdout)
+        timeout = self.cli("claude", "--wait", sid, "--timeout", "1")
+        self.assertEqual(timeout.returncode, 124, timeout.stderr)
+        for text in ("delegated", "manual"):
+            append(path, {"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}},
+                   {"type": "system", "subtype": "stop_hook_summary"})
+        result = self.cli("claude", "--wait", sid)
+        self.assertEqual(result.stdout, "delegated\n\nSESSION_ID=session\n", result.stderr)
+        self.assertEqual(self.cli("claude", str(self.home), "nested").returncode, 5)
+
+    def test_busy_mismatch_and_stale_reply_never_launch(self):
+        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None, new_window=False)
+        session = claude["ClaudeSession"](ns, "unused")
+        session.path = self.path
+        append(self.path, {"type": "user", "message": {"content": "task"}})
+        session.state = dict(workdir=str(self.home), pid=123, terminal_id="tab", cursor=0,
+                             settings={"permission_mode": "plan", "model": "opus"})
+        with patch.object(session, "locate", return_value=str(self.home)), \
+                patch.object(shared, "find_session_process", return_value=(123, "tab")) as live, \
+                patch.object(session, "start") as launch, patch.object(session, "send") as send, \
+                patch.object(shared, "stop_process") as stop:
+            for cwd, code in ((self.home.parent, 2), (self.home, 21)):
+                with self.assertRaises(SystemExit) as err:
+                    session.submit(str(cwd), "task")
+                self.assertEqual(err.exception.code, code)
+            ns.reply = "unused"
+            live.return_value = None
+            with self.assertRaises(SystemExit):
+                session.submit(None, "answer")
+            launch.assert_not_called()
+            send.assert_not_called()
+            stop.assert_not_called()
+
+    def test_codex_marker_async_question_and_turn_identity(self):
+        for name, marker in (("one", "abc"), ("two", "def")):
+            path = self.home / f"rollout-{name}.jsonl"
+            append(path, {"type": "session_meta", "payload": dict(cwd=str(self.home), originator="codex-tui", id=name)},
+                   item("message", role="user", content=marker))
+        discover = codex["find_new_rollout"]
+        with patch.dict(discover.__globals__, SESSIONS_DIR=self.home):
+            self.assertEqual(discover(set(), str(self.home), "abc")[1], "one")
+        append(self.path, event("task_started", turn_id="1"),
+               item("function_call", name="request_user_input_async", call_id="q", arguments="{}"),
+               item("function_call_output", call_id="q", output='{"accepted":true}'))
+        turn = codex["CodexTurn"](self.path)
+        self.assertEqual(turn.poll(), ("needs_input", "{}", "q"))
+        append(self.path, item("message", role="user", content="<send_user_message_question_reply>"),
+               event("task_complete", turn_id="2", last_agent_message="other"))
+        self.assertEqual(turn.poll(), shared.WAITING)
+        append(self.path, event("task_complete", turn_id="1", last_agent_message="ok"))
+        self.assertEqual(turn.poll(), ("complete", "ok", None))
+
+    def test_watch_survives_restart_and_does_not_consume_pending_questions(self):
+        path = self.home / ".codex/sessions/rollout-s.jsonl"
+        path.parent.mkdir(parents=True)
+        append(path, {"type": "session_meta", "payload": {"cwd": str(self.home), "id": "s"}},
+               event("task_started", turn_id="t"))
+        state = self.home / ".local/state/codex-worker/s.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps(dict(workdir=str(self.home), token="turn", cursor=0, scene=None, before=None)))
+        for cid in ("a", "b"):
+            append(path, item("function_call", name="request_user_input_async", call_id=cid, arguments=cid),
+                   item("function_call_output", call_id=cid, output='{"accepted":true}'))
+        append(path, item("message", role="user", content=[dict(type="input_text", text="unrelated")],
+                          internal_chat_message_metadata_passthrough={"turn_id": "t", "content_item_kinds": ["user.text"]}),
+               item("function_call", name="send_message_to_user_async", call_id="m", arguments='{"message":"notice"}'),
+               item("function_call_output", call_id="m", output='{"accepted":true}'))
+        for key in ("QUESTION_ID=a", "QUESTION_ID=b", "MESSAGE_ID=m"):
+            result = self.cli("codex", "--watch", "s", "--timeout", "1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(key, result.stdout)
+        self.assertEqual(self.cli("codex", "--watch", "s", "--timeout", "1").returncode, 124)
+        status = self.cli("codex", "--status", "s")
+        self.assertEqual(status.returncode, 20)
+        self.assertEqual(status.stdout.count("QUESTION_ID="), 2)
+        self.assertEqual(self.cli("codex", "--wait", "s").returncode, 20)
+        answers = json.dumps([dict(questionItemId=json.dumps(["request_user_input_async", "b", 0]), answer="a")])
+        append(path, item("message", role="user", content=[dict(type="input_text", text=
+                     f"<send_user_message_question_reply>{answers}</send_user_message_question_reply>")]))
+        status = self.cli("codex", "--status", "s").stdout
+        self.assertIn("QUESTION_ID=a", status)
+        self.assertNotIn("QUESTION_ID=b", status)
+        append(path, item("function_call", name="request_user_input_async", call_id="c"),
+               event("task_complete", turn_id="t", last_agent_message="done"))
+        end = self.cli("codex", "--watch", "s")
+        self.assertEqual(end.returncode, 0, end.stderr)
+        self.assertIn("STATUS=COMPLETE", end.stdout)
+        self.assertIn("EXPIRED_QUESTION_ID=c", end.stdout)
+        self.assertNotIn("QUESTION_ID=a", end.stdout)
+        self.assertIn("EXPIRED_QUESTION_ID=a", self.cli("codex", "--status", "s").stdout)
+
+    def test_addressed_reply_only_clears_its_question(self):
+        cls = codex["CodexSession"]
+        ns = argparse.Namespace(scene=None, reply="s", timeout=2, status=None, wait=None, new_window=False,
+                                sandbox=None, approval=None, model=None, question_id=None)
+        append(self.path, *(item("function_call", name="request_user_input_async", call_id=q) for q in ("a", "b")))
+
+        def send(tab, pid, text):
+            append(self.path, item("message", role="user", content=[dict(type="input_text", text=text)]))
+            return True
+
+        with patch.object(shared, "STATE_DIR", self.home), patch.object(shared, "find_session_process",
+                return_value=(os.getpid(), "tab")), patch.object(cls, "locate", return_value=str(self.home)), \
+                patch.object(shared, "send_reply_to_ghostty_terminal", side_effect=send) as sent, \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            shared.save_session_state("s", dict(workdir=str(self.home), pid=os.getpid(), terminal_id="tab",
+                                      token="turn", settings=cls.defaults, cursor=0, delivered=["a"], sent=[]))
+            session = cls(ns, "s")
+            session.path = self.path
+            for ns.question_id in (None, "stale"):
+                with self.assertRaises(SystemExit):
+                    session.submit(None, "no")
+            ns.question_id = "b"
+            session.submit(None, "yes")
+            self.assertEqual(session.observe(), 0)
+            self.assertIn("STATUS=REPLIED", out.getvalue())
+            self.assertEqual(session.poller()()[2], "a")
+            self.assertEqual(shared.load_session_state("s")["delivered"], ["a"])
+            with self.assertRaises(SystemExit):
+                session.submit(None, "again")
+            append(self.path, event("task_complete", last_agent_message="done"))
+            ns.question_id = "a"
+            with self.assertRaises(SystemExit):
+                session.submit(None, "too late")
+            sent.assert_called_once_with("tab", os.getpgid(os.getpid()), "[delegation-reply:b] yes")
+
+    def test_watcher_rechecks_delivered_ids_and_turn_under_lock(self):
+        with patch.object(shared, "STATE_DIR", self.home):
+            shared.save_session_state("s", {"token": "current"})
+            first, second = (shared.Session(None, "s") for _ in range(2))
+            first.events = second.events = {"a": ("needs_input", "one"), "b": ("message", "two")}
+            self.assertEqual(list(first.claim_events()), ["a"])
+            self.assertEqual(list(second.claim_events()), ["b"])
+            shared.save_session_state("s", {"token": "next"})
+            with self.assertRaises(SystemExit) as caught:
+                first.claim_events()
+            self.assertEqual(caught.exception.code, 21)
+            self.assertEqual(shared.load_session_state("s"), {"token": "next"})
+
+    def test_claude_tool_result_clears_only_matching_question(self):
+        append(self.path, {"type": "assistant", "message": {"content": [
+            dict(type="tool_use", name="AskUserQuestion", id=q) for q in ("a", "b")]}})
+        turn = claude["ClaudeTurn"](self.path)
+        self.assertEqual(turn.poll()[2], "a")
+        self.assertEqual(list(turn.events), ["a", "b"])
+        append(self.path, {"type": "user", "message": {"content": [dict(type="tool_result", tool_use_id="a")]}})
+        self.assertEqual(turn.poll()[2], "b")
+        self.assertEqual(list(turn.events), ["b"])
+
+    def test_claude_truncation(self):
+        append(self.path, {"type": "assistant", "message": {"stop_reason": "max_tokens"}})
+        self.assertEqual(claude["ClaudeTurn"](self.path).poll()[0], "error")
+
+    def test_agy_unknown_directory_and_first_completed_answer(self):
+        self.assertEqual(shared.recent_sessions([("x", "", "", 0)], ".", 1), [])
+        append(self.path, {"type": "USER_INPUT"}, {"type": "ERROR_MESSAGE", "error": "API error (attempt 1)"},
+               {"type": "PLANNER_RESPONSE", "status": "DONE", "content": "first"},
+               {"type": "USER_INPUT"}, {"type": "PLANNER_RESPONSE", "status": "DONE", "content": "second"})
+        self.assertEqual(agy["AgyTurn"](self.path).poll()[1], "first")
+
+    def test_opencode_replay_stops_at_first_idle(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+        CREATE TABLE session_message(id, session_id, seq, type, data);
+        CREATE TABLE session_part(message_id, type, data, time_created, ordinal);
+        INSERT INTO session_message VALUES (1,'s',1,'assistant',null),(2,'s',2,'idle','{"outcome":"succeeded"}'),
+                                           (3,'s',3,'assistant',null),(4,'s',4,'idle','{"outcome":"succeeded"}');
+        INSERT INTO session_part VALUES (1,'text','{"text":"first"}',0,0),(3,'text','{"text":"second"}',0,0);
+        """)
+        parse = opencode["parse_turn_state"]
+        self.assertEqual(parse(db, "s", 0)[1], "first")
+        self.assertEqual(parse(db, "s", 2)[1], "second")
+
+    def test_opencode_keeps_all_live_forms_until_closed(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+        CREATE TABLE session_message(id, session_id, seq, type, data);
+        CREATE TABLE session_part(message_id, type, data, time_created, ordinal, call_id);
+        INSERT INTO session_message VALUES (1,'s',1,'assistant',null);
+        INSERT INTO session_part VALUES (1,'tool','{"name":"question","state":{"status":"running"}}',0,0,'a'),
+                                        (1,'tool','{"name":"question","state":{"status":"pending"}}',0,1,'b');
+        """)
+        events = {}
+        parse = opencode["parse_turn_state"]
+        self.assertEqual(parse(db, "s", 0, events)[2], "a")
+        self.assertEqual(list(events), ["a", "b"])
+        db.execute("DELETE FROM session_part WHERE call_id='a'")
+        self.assertEqual(parse(db, "s", 0, events)[2], "b")
+        self.assertEqual(list(events), ["b"])
+
+    def test_foreground_group_can_differ_from_cli_pid_but_tty_must_match(self):
+        state = {"pid": 102, "terminal_id": "tab"}
+        def output(value):
+            return subprocess.CompletedProcess([], 0, value)
+        ps = output("ttys001 /usr/bin/tee")
+        with patch.object(shared, "AGENT_BIN", "tee"), patch.object(shared, "is_pid_alive", return_value=True), \
+                patch.object(os, "getpgid", return_value=101), patch.object(subprocess, "run") as run:
+            run.side_effect = [ps, output("101|/dev/ttys001"), ps, output("101|/dev/ttys002")]
+            self.assertEqual(shared.find_session_process("s", state), (102, "tab"))
+            self.assertIsNone(shared.find_session_process("s", state))
+
+    def test_agy_last_excludes_unknown_cwd_even_when_invoked_in_target(self):
+        db_path = self.home / "summaries.db"
+        db = sqlite3.connect(db_path)
+        db.execute("CREATE TABLE conversation_summaries(conversation_id,last_modified_time,workspace_uris,title,preview)")
+        db.executemany("INSERT INTO conversation_summaries VALUES(?,?,?,?,?)", [
+            ("other", "2026-12-16T10:00:00", "[]", "", ""),
+            ("right", "2026-12-15T10:00:00", json.dumps([Path.cwd().as_uri()]), "", "")])
+        db.commit()
+        db.close()
+        query = agy["query_sessions"]
+        with patch.dict(query.__globals__, SUMMARIES_DB=db_path), patch.object(shared, "STATE_DIR", self.home):
+            self.assertEqual(query(".", 1)[0][0], "right")
+
+    def test_same_session_lock_and_last_only_managed_sessions(self):
+        with patch.object(shared, "STATE_DIR", self.home):
+            with shared.session_lock("same"), self.assertRaises(SystemExit) as error:
+                with shared.session_lock("same"):
+                    self.fail("concurrent sender entered")
+            self.assertEqual(error.exception.code, 21)
+            shared.save_session_state("wrong", {"workdir": str(self.home.parent)})
+            shared.save_session_state("valid", {"workdir": str(self.home)})
+            ns = argparse.Namespace(args=[str(self.home), "next"], last=True, resume=None)
+            rows = [("desktop",), ("wrong",), ("valid",)]
+            self.assertEqual(shared.read_request(None, ns, lambda *_: rows)[2], "valid")
+
+    def test_review_inherits_settings_and_stops_after_recheck(self):
+        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None, new_window=False)
+        session = claude["ClaudeSession"](ns, "unused")
+        session.path = self.path
+        append(self.path, {"type": "system", "subtype": "stop_hook_summary"})
+        session.state = dict(workdir=str(self.home), pid=None, terminal_id=None, cursor=0, scene="review", rounds=1,
+                             settings={"permission_mode": "plan", "model": "opus"})
+        with patch.object(session, "locate", return_value=str(self.home)), \
+                patch.object(shared, "find_session_process", return_value=None), patch.object(session, "start") as start:
+            session.submit(str(self.home), "check")
+            self.assertIn("按原编号", start.call_args.args[0])
+            self.assertEqual(start.call_args.args[1], {"permission_mode": "plan", "model": "opus"})
+            with self.assertRaises(SystemExit):
+                session.submit(str(self.home), "again")
+            start.assert_called_once()
+
+    def test_quota_does_not_retry(self):
+        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None, new_window=False,
+                                status=None, wait="unused", timeout=2, close=False, output=None)
+        settings = {"permission_mode": "plan", "model": "opus"}
+        append(self.path, {"type": "assistant", "isApiErrorMessage": True, "message": {
+            "content": [{"type": "text", "text": "usage limit exceeded"}]}})
+        with patch.object(shared, "STATE_DIR", self.home), patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            shared.save_session_state("unused", dict(workdir=str(self.home), cursor=0, before=None,
+                                                     settings=settings, scene=None, token="test"))
+            session = claude["ClaudeSession"](ns, "unused")
+            session.path = self.path
+            with patch.object(session, "locate", return_value=str(self.home)), patch.object(session, "start") as launch:
+                self.assertEqual(session.observe(), 1)
+                self.assertIn("STATUS=QUOTA", stdout.getvalue())
+                with self.assertRaises(SystemExit):
+                    session.submit(str(self.home), "retry")
+                launch.assert_not_called()
+
+    def test_form_checks_question_and_submits_option_values(self):
+        options = [dict(label="A", value="a"), dict(label="B", value="b")]
+        form = {"fields": [dict(type="multiselect", title="pick", key="k", options=options)]}
+        answer = opencode["form_answer"]
+        self.assertEqual(answer(form, [{"question": "pick"}], "1,B"), {"k": ["a", "b"]})
+        with self.assertRaises(SystemExit):
+            answer(form, [{"question": "different"}], "1")
+
+    def test_agy_picker_and_pending_question_after_restart(self):
+        question = {"options": ["A", "B"], "is_multi_select": True}
+        keys = agy["answer_keys"]([question], "1,B")
+        self.assertEqual(keys, [("key", k) for k in ("space", "arrowDown", "space", "enter")])
+        append(self.path, {"type": "USER_INPUT"},
+               {"type": "PLANNER_RESPONSE", "status": "DONE", "step_index": 4,
+                "tool_calls": [{"name": "ask_question", "args": {"questions": [question]}}]})
+        turn = agy["AgyTurn"](self.path)
+        self.assertEqual(turn.poll()[2], 4)
+        self.assertEqual(list(turn.events), ["4"])
+        append(self.path, {"type": "PLANNER_RESPONSE", "status": "DONE", "content": "answer"})
+        self.assertEqual(turn.poll()[1], "answer")
+        self.assertFalse(turn.events)
+
+    def test_shared_skill_links_keep_distinct_sources_and_aliases(self):
+        a, b = self.home / "local", self.home / "shared"
+        a.mkdir()
+        b.mkdir()
+        (a / "delegation").mkdir()
+        (b / "delegation").symlink_to(a / "delegation")
+        (b / "alias").symlink_to(a / "delegation")
+        (a / "other").mkdir()
+        (b / "other").mkdir()
+        self.assertEqual(list(shared.visible_entries(a, b)),
+                         [a / "delegation", a / "other", b / "alias", b / "other"])
+
+    def test_research_reaches_each_worker_without_launching(self):
+        for agent, mod, cls, expected in (
+            ("opencode", opencode, "OpenCodeSession", {"no_auto": False}),
+            ("codex", codex, "CodexSession", {"sandbox": "read-only"}),
+            ("claude", claude, "ClaudeSession", {"permission_mode": "plan"}),
+            ("agy", agy, "AgySession", {"mode": None}),
+        ):
+            argv = [agent + "-worker", "--scene", "research", str(self.home), "Compare APIs"]
+            with self.subTest(agent=agent), patch.object(sys, "argv", argv), \
+                    patch.object(shared, "AGENT_BIN", agent), patch.dict(os.environ, {}, clear=True), \
+                    patch.object(mod[cls], "start") as start, patch.object(mod[cls], "observe", return_value=0):
+                self.assertEqual(mod["main"](), 0)
+                prompt, settings = start.call_args.args
+                self.assertEqual(prompt, brief("research", "Compare APIs", None, False))
+                self.assertTrue(expected.items() <= settings.items())
+
+    def test_untracked_and_already_dirty_files(self):
+        subprocess.run(["git", "init", "-q", self.home], check=True)
+        self.path.write_text("old")
+        before = snapshot(self.home)
+        self.assertIn(self.path.name, brief("review", "task", before, False))
+        self.path.write_text("modified")
+        (self.home / "new.py").touch()
+        report = audit("review", before, self.home)
+        self.assertIn(self.path.name, report[0])
+        self.assertIn("new.py", report[0])
+        self.assertEqual(audit("research", before, self.home), report)
+        self.assertFalse(audit("work", before, self.home))
+
+
+if __name__ == "__main__":
+    unittest.main()

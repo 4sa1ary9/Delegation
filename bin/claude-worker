@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""claude-worker: Launch and coordinate interactive Claude Code CLI inside the existing
+Ghostty instance (single Dock icon, `claude --resume` visible, Vibe Island tracked).
+
+Usage:
+  claude-worker <workdir> "<prompt>"
+  claude-worker <workdir> - <<'EOF' ... EOF
+  claude-worker --resume <SESSION_ID> <workdir> "<prompt>"
+  claude-worker --last <workdir> "<prompt>"
+  claude-worker --watch <SESSION_ID>
+  claude-worker --reply <SESSION_ID> [--question-id <ID>] "<answer>"
+  claude-worker --list [workdir]
+  claude-worker --skills
+"""
+
+import glob
+import json
+import os
+import sys
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+from agent_worker import (
+    visible_entries, JsonlTurn, Session, WAITING, fail, json_record, list_sessions, parse_args,
+    reverse_records, worker_parser,
+)
+
+CLAUDE_HOME = Path.home() / ".claude"
+PROJECTS_DIR = CLAUDE_HOME / "projects"
+END_REASONS = ("end_turn", "stop_sequence")
+
+
+def find_jsonl_for_session(session_id: str) -> Path | None:
+    return next(PROJECTS_DIR.glob(f"*/{glob.escape(session_id)}.jsonl"), None)
+
+
+def read_session_summary(path: Path, real_wd: str | None = None) -> tuple[str | None, str]:
+    cwd = custom_title = first_user = None
+    try:
+        with path.open("rb") as f:
+            for line in f:
+                # Custom titles can change after the first prompt. Skip large tool outputs.
+                if cwd and first_user and b'"custom-title"' not in line:
+                    continue
+                obj = json_record(line)
+                if not obj:
+                    continue
+                if not cwd and obj.get("cwd"):
+                    cwd = obj["cwd"]
+                    if real_wd and os.path.realpath(cwd) != real_wd:
+                        return None, ""
+                if obj.get("type") == "custom-title" and obj.get("customTitle"):
+                    custom_title = obj["customTitle"]
+                elif obj.get("type") == "user" and not first_user and not obj.get("isSidechain"):
+                    content = (obj.get("message") or {}).get("content")
+                    if isinstance(content, str):
+                        first_user = content.strip()
+                    elif isinstance(content, list):
+                        first_user = next((c["text"] for c in content if isinstance(c, dict)
+                                           and c.get("type") == "text" and c.get("text", "").strip()), None)
+    except OSError:
+        pass
+    return cwd, " ".join((custom_title or first_user or "").split())[:72]
+
+
+def query_sessions(workdir: str | None = None, limit: int = 15) -> list[tuple]:
+    real_wd = os.path.realpath(os.path.expanduser(workdir)) if workdir else None
+    files = []
+    for path in PROJECTS_DIR.glob("*/*.jsonl"):
+        if len(path.stem) >= 32 and "-" in path.stem:
+            try:
+                files.append((path.stat().st_mtime, path))
+            except OSError:
+                continue
+    results = []
+    for modified, path in sorted(files, key=lambda row: row[0], reverse=True):
+        cwd, title = read_session_summary(path, real_wd)
+        if real_wd and not cwd:
+            continue
+        ts = datetime.fromtimestamp(modified).strftime("%Y-%m-%d %H:%M")
+        results.append((path.stem, ts, cwd or "", title))
+        if len(results) >= limit:
+            break
+    return results
+
+
+def cmd_list_skills() -> int:
+    roots = CLAUDE_HOME / "skills", Path.home() / ".agents" / "skills", CLAUDE_HOME / "commands"
+    found = [f"/{p.stem if p.is_file() else p.name}  ({p.parent})" for p in visible_entries(*roots)]
+    print("\n".join(found) or "No Claude Code skills or commands found.")
+    return 0
+
+
+class ClaudeTurn(JsonlTurn):
+    def reset(self):
+        self.text = ""
+        self.assistant = None
+
+    def consume(self, records):
+        for obj in records:
+            if obj.get("isSidechain"):
+                continue
+            kind = obj.get("type")
+            msg = obj.get("message") or {}
+            if kind == "user" and self.assistant and self.assistant[0] in END_REASONS and not obj.get("isMeta"):
+                return "complete", self.text, None
+            if kind == "assistant":
+                texts = []
+                for part in msg.get("content") or []:
+                    if not isinstance(part, dict):
+                        continue
+                    if part.get("type") == "tool_use":
+                        self.activity = part.get("name")
+                    if part.get("type") == "text" and part.get("text"):
+                        texts.append(part["text"])
+                    elif part.get("type") == "tool_use" and part.get("name") == "AskUserQuestion" and part.get("id"):
+                        body = json.dumps(part.get("input") or {}, ensure_ascii=False)
+                        self.events[part["id"]] = ("needs_input", body)
+                if texts:
+                    self.text = "\n".join(texts).strip()
+                self.assistant = (msg.get("stop_reason"), msg.get("id") or obj.get("uuid"))
+                if msg.get("stop_reason") == "max_tokens":
+                    return "error", "[max_tokens] " + self.text, None
+                if obj.get("isApiErrorMessage"):
+                    return "error", self.text or "[Claude API error]", None
+            elif kind == "user" and isinstance(msg.get("content"), list):
+                for part in msg["content"]:
+                    if isinstance(part, dict) and part.get("type") == "tool_result":
+                        self.events.pop(part.get("tool_use_id"), None)
+            elif kind == "system" and obj.get("subtype") == "stop_hook_summary" and self.assistant:
+                return "complete", self.text, None
+        if self.events:
+            tid, (_, questions) = next(iter(self.events.items()))
+            return "needs_input", questions, tid
+        if self.assistant and self.assistant[0] in END_REASONS:
+            return "end_turn_candidate", self.text, self.assistant[1]
+        return WAITING
+
+
+def session_is_idle(path: Path) -> bool:
+    try:
+        for obj in reverse_records(path):
+            if obj.get("isSidechain") or obj.get("isMeta"):
+                continue
+            if obj.get("type") == "user":
+                return False
+            if obj.get("type") == "assistant":
+                return (obj.get("message") or {}).get("stop_reason") in (*END_REASONS, "max_tokens")
+            if obj.get("type") == "system" and obj.get("subtype") == "stop_hook_summary":
+                return True
+    except OSError:
+        return False
+    return True
+
+
+class ClaudeSession(Session):
+    reader = ClaudeTurn
+    defaults = {"permission_mode": "bypassPermissions", "model": None}
+
+    def locate(self):
+        self.path = find_jsonl_for_session(self.id)
+        if not self.path:
+            fail(f"session transcript not found for {self.id}")
+        return read_session_summary(self.path)[0]
+
+    def idle(self):
+        return session_is_idle(self.path)
+
+    def start(self, prompt, settings):
+        command = ["claude", "--permission-mode", settings["permission_mode"]]
+        if settings["model"]:
+            command.extend(["--model", settings["model"]])
+        if self.id:
+            command.extend(["--resume", self.id])
+            discover = None
+        else:
+            new_id = str(uuid.uuid4())
+            command.extend(["--session-id", new_id])
+
+            def discover():
+                self.path = find_jsonl_for_session(new_id)
+                return new_id if self.path else None
+
+        self.launch(self.workdir, prompt, command, discover, "Claude session not found, check Ghostty.")
+
+
+def main() -> int:
+    parser = worker_parser("List recent Claude Code sessions (optional workdir)",
+                           "List installed Claude Code skills and commands")
+    parser.add_argument("-m", "--model", help="Override model (e.g. opus, sonnet)")
+    parser.add_argument(
+        "--permission-mode",
+        choices=["bypassPermissions", "auto", "acceptEdits", "dontAsk", "plan", "manual"],
+        help="Claude Code permission mode (default: bypassPermissions)",
+    )
+    ns = parse_args(parser)
+
+    if ns.skills:
+        return cmd_list_skills()
+
+    if ns.list:
+        wd = ns.args[0] if ns.args else None
+        return list_sessions(query_sessions(wd, ns.limit), "No Claude Code sessions found.")
+
+    return ClaudeSession.run(parser, ns, query_sessions)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
