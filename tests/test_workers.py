@@ -73,7 +73,7 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.cli("claude", str(self.home), "nested").returncode, 5)
 
     def test_busy_mismatch_and_stale_reply_never_launch(self):
-        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None, new_window=False)
+        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None)
         session = claude["ClaudeSession"](ns, "unused")
         session.path = self.path
         append(self.path, {"type": "user", "message": {"content": "task"}})
@@ -155,20 +155,20 @@ class WorkerTests(unittest.TestCase):
 
     def test_addressed_reply_only_clears_its_question(self):
         cls = codex["CodexSession"]
-        ns = argparse.Namespace(scene=None, reply="s", timeout=2, status=None, wait=None, new_window=False,
+        ns = argparse.Namespace(scene=None, reply="s", timeout=2, status=None, wait=None,
                                 sandbox=None, approval=None, model=None, question_id=None)
         append(self.path, *(item("function_call", name="request_user_input_async", call_id=q) for q in ("a", "b")))
 
-        def send(tab, pid, text):
+        def send(state, sid, *, text, answering):
             append(self.path, item("message", role="user", content=[dict(type="input_text", text=text)]))
             return True
 
         with patch.object(shared, "STATE_DIR", self.home), patch.object(shared, "find_session_process",
                 return_value=(os.getpid(), "tab")), patch.object(cls, "locate", return_value=str(self.home)), \
-                patch.object(shared, "send_reply_to_ghostty_terminal", side_effect=send) as sent, \
+                patch.object(shared.herdr, "send", side_effect=send) as sent, \
                 patch("sys.stdout", new_callable=io.StringIO) as out:
             shared.save_session_state("s", dict(workdir=str(self.home), pid=os.getpid(), terminal_id="tab",
-                                      token="turn", settings=cls.defaults, cursor=0, delivered=["a"], sent=[]))
+                                      herdr={"socket":"/original", "pane":"w1:p1"}, token="turn", settings=cls.defaults, cursor=0, delivered=["a"], sent=[]))
             session = cls(ns, "s")
             session.path = self.path
             for ns.question_id in (None, "stale"):
@@ -186,7 +186,10 @@ class WorkerTests(unittest.TestCase):
             ns.question_id = "a"
             with self.assertRaises(SystemExit):
                 session.submit(None, "too late")
-            sent.assert_called_once_with("tab", os.getpgid(os.getpid()), "[delegation-reply:b] yes")
+            sent.assert_called_once()
+            self.assertEqual(sent.call_args.args[0]["herdr"]["pane"], "w1:p1")
+            self.assertEqual(sent.call_args.args[1], "s")
+            self.assertEqual(sent.call_args.kwargs, dict(text="[delegation-reply:b] yes", answering=True))
 
     def test_watcher_rechecks_delivered_ids_and_turn_under_lock(self):
         with patch.object(shared, "STATE_DIR", self.home):
@@ -292,15 +295,11 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(parse(db, "s", 0, events)[2], "b")
         self.assertEqual(list(events), ["b"])
 
-    def test_foreground_group_can_differ_from_cli_pid_but_tty_must_match(self):
+    def test_live_session_without_herdr_binding_cannot_receive_input(self):
         state = {"pid": 102, "terminal_id": "tab"}
-        def output(value):
-            return subprocess.CompletedProcess([], 0, value)
-        ps = output("ttys001 /usr/bin/tee")
+        ps = subprocess.CompletedProcess([], 0, "ttys001 /usr/bin/tee")
         with patch.object(shared, "AGENT_BIN", "tee"), patch.object(shared, "is_pid_alive", return_value=True), \
-                patch.object(os, "getpgid", return_value=101), patch.object(subprocess, "run") as run:
-            run.side_effect = [ps, output("101|/dev/ttys001"), ps, output("101|/dev/ttys002")]
-            self.assertEqual(shared.find_session_process("s", state), (102, "tab"))
+                patch.object(subprocess, "run", return_value=ps):
             self.assertIsNone(shared.find_session_process("s", state))
 
     def test_agy_last_excludes_unknown_cwd_even_when_invoked_in_target(self):
@@ -329,7 +328,7 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(shared.read_request(None, ns, lambda *_: rows)[2], "valid")
 
     def test_review_inherits_settings_and_stops_after_recheck(self):
-        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None, new_window=False)
+        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None)
         session = claude["ClaudeSession"](ns, "unused")
         session.path = self.path
         append(self.path, {"type": "system", "subtype": "stop_hook_summary"})
@@ -345,7 +344,7 @@ class WorkerTests(unittest.TestCase):
             start.assert_called_once()
 
     def test_quota_does_not_retry(self):
-        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None, new_window=False,
+        ns = argparse.Namespace(scene=None, permission_mode=None, model=None, reply=None,
                                 status=None, wait="unused", timeout=2, close=False, output=None)
         settings = {"permission_mode": "plan", "model": "opus"}
         append(self.path, {"type": "assistant", "isApiErrorMessage": True, "message": {
@@ -384,6 +383,21 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(turn.poll()[1], "answer")
         self.assertFalse(turn.events)
 
+    def test_listing_uses_native_names_and_shared_skills_without_a_server(self):
+        (self.home / ".agents/skills/shared").mkdir(parents=True)
+        commands = self.home / ".claude/commands"
+        commands.mkdir(parents=True)
+        (commands / "review.md").write_text("Review")
+        self.assertIn("/review  ", self.cli("claude", "--skills").stdout)
+        for agent, prefix in (("codex", "$"), ("claude", "/"), ("opencode", ""), ("agy", "")):
+            with self.subTest(agent=agent):
+                result = self.cli(agent, "--skills")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(prefix + "shared  ", result.stdout)
+                empty = self.cli(agent, "--list", str(self.home))
+                self.assertEqual(empty.returncode, 0, empty.stderr)
+                self.assertIn("sessions found", empty.stdout)
+
     def test_shared_skill_links_keep_distinct_sources_and_aliases(self):
         a, b = self.home / "local", self.home / "shared"
         a.mkdir()
@@ -395,6 +409,18 @@ class WorkerTests(unittest.TestCase):
         (b / "other").mkdir()
         self.assertEqual(list(shared.visible_entries(a, b)),
                          [a / "delegation", a / "other", b / "alias", b / "other"])
+
+    def test_codex_shortcuts_reach_herdr_launch(self):
+        cls = codex["CodexSession"]
+        for flag, sandbox in (("--readonly", "read-only"), ("--full", "danger-full-access")):
+            argv = ["codex-worker", flag, str(self.home), "task"]
+            with self.subTest(flag=flag), patch.object(sys, "argv", argv), \
+                    patch.object(shared, "AGENT_BIN", "codex"), patch.dict(os.environ, {}, clear=True), \
+                    patch.dict(cls.start.__globals__, snapshot_rollout_files=set), \
+                    patch.object(cls, "launch") as launch, patch.object(cls, "observe", return_value=0):
+                self.assertEqual(codex["main"](), 0)
+                command = launch.call_args.args[2]
+                self.assertEqual(command[:4], ["codex", "--no-daemon", "-s", sandbox])
 
     def test_research_reaches_each_worker_without_launching(self):
         for agent, mod, cls, expected in (

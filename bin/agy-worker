@@ -1,24 +1,9 @@
 #!/usr/bin/env python3
-"""agy-worker: run interactive Antigravity (Gemini) CLI in Ghostty or Herdr TUI,
-and print the final reply. Same interface as codex-worker / claude-worker / opencode-worker.
-
-Usage:
-  agy-worker <workdir> "<prompt>"
-  agy-worker <workdir> - <<'EOF' ... EOF
-  agy-worker --resume <SESSION_ID> <workdir> "<prompt>"
-  agy-worker --last <workdir> "<prompt>"
-  agy-worker --watch <SESSION_ID>
-  agy-worker --reply <SESSION_ID> [--question-id <ID>] "<answer>"
-  agy-worker --list [workdir]
-  agy-worker --models
-  agy-worker --skills
-"""
+"""Interactive Antigravity worker for Herdr TUI."""
 
 import json
-import os
 import re
 import sqlite3
-import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote
@@ -28,8 +13,8 @@ from pathlib import Path
 
 import herdr_terminal as herdr
 from agent_worker import (
-    JsonlTurn, Session, WAITING, as_quote, fail, list_sessions, load_session_state,
-    parse_args, reverse_records, visible_entries, worker_parser,
+    JsonlTurn, Session, WAITING, fail, load_session_state,
+    recent_sessions, reverse_records, skill_entries, worker_parser,
 )
 
 AGY_HOME = Path.home() / ".gemini" / "antigravity-cli"
@@ -139,21 +124,12 @@ def answer_keys(questions: list[dict], answer: str) -> list[tuple[str, str]]:
     return keys
 
 
-def send_keys_to_ghostty_terminal(terminal_id: str, pid: int, keys: list[tuple[str, str]]) -> bool:
-    steps = []
-    for kind, value in keys:
-        steps.append(f'if pid of trm is not {pid} then error "foreground process changed"')
-        steps.append(f"input text {as_quote(value)} to trm" if kind == "text" else f"send key {as_quote(value)} to trm")
-        steps.append(f"delay {0.5 if value == 'enter' else 0.2}")
-    script = (f'with timeout of 60 seconds\ntell application "Ghostty"\nset trm to terminal id {as_quote(terminal_id)}\n'
-              + "\n".join(steps) + "\nend tell\nend timeout")
-    return subprocess.run(["osascript", "-e", script], capture_output=True).returncode == 0
-
-
 def query_sessions(workdir: str | None, limit: int, session_id=None) -> list[tuple[str, str, str, str]]:
     sql = ("SELECT conversation_id, last_modified_time, workspace_uris, title, preview "
            "FROM conversation_summaries WHERE (? IS NULL OR conversation_id = ?) "
            "ORDER BY last_modified_time DESC LIMIT 200")
+    if not SUMMARIES_DB.exists():
+        return []
     uri = SUMMARIES_DB.as_uri()
     try:
         with closing(sqlite3.connect(f"{uri}?mode=ro", uri=True, timeout=3)) as db:
@@ -162,27 +138,19 @@ def query_sessions(workdir: str | None, limit: int, session_id=None) -> list[tup
         # Without a running agy the WAL side files may be gone.
         with closing(sqlite3.connect(f"{uri}?immutable=1", uri=True)) as db:
             rows = db.execute(sql, (session_id, session_id)).fetchall()
-    real_wd = os.path.realpath(workdir) if workdir else None
-    results = []
-    for sid, updated, uris, title, preview in rows:
-        # Interactive sessions leave workspace_uris empty; fall back to the workdir this worker saved.
-        uri = (json.loads(uris or "[]") or [""])[0]
-        cwd = unquote(uri.removeprefix("file://")) or load_session_state(sid).get("workdir", "")
-        if real_wd and (not cwd or os.path.realpath(cwd) != real_wd):
-            continue
-        label = " ".join((title or preview or "").split())[:72]
-        local = datetime.fromisoformat(updated).astimezone().strftime("%Y-%m-%d %H:%M")
-        results.append((sid, local, cwd, label))
-        if len(results) >= limit:
-            break
-    return results
+
+    def summaries():
+        for sid, updated, uris, title, preview in rows:
+            # Interactive sessions can omit workspace_uris.
+            uri = (json.loads(uris or "[]") or [""])[0]
+            cwd = unquote(uri.removeprefix("file://")) or load_session_state(sid).get("workdir", "")
+            yield sid, cwd, title or preview, datetime.fromisoformat(updated.replace("Z", "+00:00")).timestamp()
+
+    return recent_sessions(summaries(), workdir, limit)
 
 
-def cmd_list_skills() -> int:
-    roots = Path.home() / ".gemini" / "config" / "skills", Path.home() / ".agents" / "skills"
-    found = [f"{p.name}  ({p.parent})" for p in visible_entries(*roots)]
-    print("\n".join(found) or "No Antigravity skills found.")
-    return 0
+def skills() -> list[str]:
+    return skill_entries(Path.home() / ".gemini/config/skills")
 
 
 class AgySession(Session):
@@ -207,16 +175,11 @@ class AgySession(Session):
                 keys = answer_keys(json.loads(questions), text)
             except ValueError as e:
                 fail(str(e))
-        else:
-            # A literal newline blocks submission in agy's live input box.
-            if "\n" in text.rstrip("\n"):
-                text = "按以下 JSON 字符串解码后的原文执行，保留换行与缩进 " + json.dumps(text, ensure_ascii=False)
-            keys = [("text", text.rstrip("\n")), ("key", "enter")]
-        if "herdr" in self.state:
-            if not questions:
-                return super().send(keys[0][1], questions)
             return herdr.send(self.state, self.id, keys=keys)
-        return send_keys_to_ghostty_terminal(self.terminal, os.getpgid(self.pid), keys)
+        # A literal newline blocks submission in agy's live input box.
+        if "\n" in text.rstrip("\n"):
+            text = "按以下 JSON 字符串解码后的原文执行，保留换行与缩进 " + json.dumps(text, ensure_ascii=False)
+        return super().send(text, questions)
 
     def start(self, prompt, settings):
         flags = ["--mode", settings["mode"]] if settings["mode"] else ["--dangerously-skip-permissions"]
@@ -245,23 +208,13 @@ class AgySession(Session):
 
 
 def main() -> int:
-    parser = worker_parser("List recent conversations (optional workdir)", "List installed skills")
+    parser = worker_parser()
     parser.add_argument("--models", action="store_true", help="List available models")
     parser.add_argument("-m", "--model", help="Override model")
     parser.add_argument("-e", "--effort", choices=["low", "medium", "high", "xhigh", "max"], help="Reasoning effort")
     parser.add_argument("--mode", choices=["auto", "accept-edits", "plan"],
                         help="Execution mode (default: full permissions via --dangerously-skip-permissions)")
-    ns = parse_args(parser)
-
-    if ns.models:
-        return subprocess.run(["agy", "models"]).returncode
-    if ns.skills:
-        return cmd_list_skills()
-    if ns.list:
-        wd = os.path.abspath(os.path.expanduser(ns.args[0])) if ns.args else None
-        return list_sessions(query_sessions(wd, ns.limit))
-
-    return AgySession.run(parser, ns, query_sessions)
+    return AgySession.run(parser, query_sessions, skills)
 
 
 if __name__ == "__main__":

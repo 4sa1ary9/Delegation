@@ -36,7 +36,7 @@ def request(path, method, **params):
         try:
             conn.connect(path)
         except OSError as exc:
-            raise OSError(f"Cannot connect to Herdr TUI at {path}. Start herdr or use --terminal ghostty.") from exc
+            raise OSError(f"Cannot connect to Herdr TUI at {path}. Start herdr and try again.") from exc
         conn.sendall(json.dumps(dict(id="worker", method=method, params=params), ensure_ascii=False).encode() + b"\n")
         with conn.makefile("rb", buffering=0 if method == "events.subscribe" else -1) as stream:
             try:

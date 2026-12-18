@@ -26,15 +26,18 @@ description: 用户要求或已授权跨 Agent 协作时，委派 Codex、Claude
 给出目标和原因、必要文件、已排除的做法、任务约束与完成标准。worker 自动加上场景说明，不重复粘贴通用规则。要求交回可核实的结果、验证情况与未决事项。
 
 - 独立任务并行，依赖上游结果的任务等上游完成。各任务单独记录工具、主机、目录、会话 ID。并行写入用独立工作目录，读写并行时明确审查基线，避免把同步编辑算到另一方名下。
-- 本机启动后记下 stderr 的会话 ID，完成时 stdout 末行也有 `SESSION_ID`。追问用 `--resume <ID> <目录> "任务"`，沿用场景和启动设置。并行时按 ID 续接，避免用 `--last` 猜测。
 
-## 选择终端
+## 本机调用
 
-本机新任务沿用用户默认终端。明确指定时用 `--terminal ghostty` 或 `--terminal herdr`。Herdr 使用运行中的 TUI。同一仓库的任务共用 Workspace，每个任务单独一个 Tab。连接失败时先报告，避免重复派发。追问和观察沿用原终端，不为已有任务再开标签页。
+本机任务使用运行中的 Herdr TUI。同仓库共用工作区，每个任务独占一个标签页。连接失败时报告原因，不重复派发。
+
+- 用 `~/.local/bin/<agent>-worker [--scene 场景] <工作目录> "任务"`。普通咨询可省略场景，长文本用 `-` 从标准输入读取。
+- 用 `--resume <ID> <目录> "任务"` 续接，沿用原场景和设置。并行时按 ID 区分，不用 `--last` 猜测。
+- `--timeout` 默认 1800 秒，`-o 文件` 保存回复，`--skills` 列出技能。默认保留会话供接管，仅在用户要求关闭时用 `--close`。
 
 ## 本机委派期间持续监听
 
-Herdr 启动后持续查看原任务的 stderr。四个 worker 共用目录信任处理，只有启动进程会按本机授权操作当前面板。收到 `STATUS=TRUST_SUBMITTED` 时继续等原任务，不要代按键或重复派发。收到 `ACTION=ASK_USER` 时，告知用户 `WORKDIR`、`HERDR_PANE_ID` 和阻塞原因。没有会话 ID 时不能用 `--watch` 或 `--reply`。
+启动后持续查看原任务的 stderr。由 worker 处理目录信任。收到 `STATUS=TRUST_SUBMITTED` 时继续等原任务，不要代按键或重复派发。收到 `ACTION=ASK_USER` 时，告知用户 `WORKDIR`、`HERDR_PANE_ID` 和阻塞原因。没有会话 ID 时不能用 `--watch` 或 `--reply`。
 
 1. 启动后尽快从任务输出读取 `SESSION_ID`。主助手还要并行工作时，立即用同一个 worker 在后台执行 `--watch <ID>`，每个会话只保留一个监听任务。Claude Code 用 Bash 的 `run_in_background: true`，记下任务 ID，收到完成通知就读任务输出。不要只等原命令退出或只看 `-o` 文件。
 2. 每次 `--watch` 只等一个新事件或本轮结束。看到 `NEEDS_INPUT` 或 `MESSAGE`，先接上下一次监听，再处理当前事件。按会话和事件 ID 去重。启动命令和 `--wait` 可能以 20 退出，仍要读取问题和 ID。没有后台能力时，前台分段 `--watch`，超时后接回。

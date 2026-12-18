@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""codex-worker: Launch and coordinate interactive Codex CLI inside
-Ghostty or Herdr TUI.
-
-Usage:
-  codex-worker <workdir> "<prompt>"
-  codex-worker <workdir> - <<'EOF' ... EOF
-  codex-worker --resume <SESSION_ID> <workdir> "<prompt>"
-  codex-worker --last <workdir> "<prompt>"
-  codex-worker --watch <SESSION_ID>
-  codex-worker --reply <SESSION_ID> [--question-id <ID>] "<answer>"
-  codex-worker --list [workdir]
-  codex-worker --skills
-"""
+"""Interactive Codex worker for Herdr TUI."""
 
 import glob
 import json
@@ -21,8 +9,7 @@ import sys
 from pathlib import Path
 
 from agent_worker import (
-    visible_entries, JsonlTurn, Session, WAITING, db_rows, fail, list_sessions, parse_args,
-    recent_sessions, reverse_records, worker_parser,
+    JsonlTurn, Session, WAITING, db_rows, fail, recent_sessions, reverse_records, skill_entries, worker_parser,
 )
 
 CODEX_HOME = Path.home() / ".codex"
@@ -42,15 +29,13 @@ def query_sessions(workdir: str | None = None, limit: int = 15) -> list[tuple]:
     return recent_sessions(rows, workdir, limit)
 
 
-def cmd_list_skills() -> int:
-    roots = CODEX_HOME / "skills", Path.home() / ".agents" / "skills"
-    found = [f"${p.name}  ({p.parent})" for p in visible_entries(*roots) if p.is_dir() or p.is_symlink()]
+def skills() -> list[str]:
+    found = skill_entries(CODEX_HOME / "skills", prefix="$", directories_only=True)
     if CONFIG_TOML.exists():
         text = CONFIG_TOML.read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r'\[plugins\."([^"]+)"\]\s*\n\s*enabled\s*=\s*true', text):
             found.append(f"plugin:{m.group(1)}  (enabled in config.toml)")
-    print("\n".join(found) or "No Codex skills or enabled plugins found.")
-    return 0
+    return found
 
 
 def find_rollout_for_session(session_id: str) -> tuple[Path | None, str | None]:
@@ -237,13 +222,13 @@ class CodexSession(Session):
         if settings["model"]:
             flags.extend(["-m", settings["model"]])
         if self.id:
-            command = ["codex", "resume", *flags, self.id]
+            command = ["codex", "--no-daemon", "resume", *flags, self.id]
             discover = None
         else:
             existing = snapshot_rollout_files()
             marker = f"[delegation:{self.state['token']}]"
             prompt = f"{prompt.rstrip()}\n\n{marker}"
-            command = ["codex", *flags, "-C", self.workdir]
+            command = ["codex", "--no-daemon", *flags, "-C", self.workdir]
 
             def discover():
                 self.path, sid = find_new_rollout(existing, self.workdir, marker)
@@ -253,8 +238,7 @@ class CodexSession(Session):
 
 
 def main() -> int:
-    parser = worker_parser("List recent interactive Codex sessions (optional workdir)",
-                           "List installed Codex skills and enabled plugins")
+    parser = worker_parser()
     parser.add_argument("-m", "--model", help="Override model (default: ~/.codex/config.toml)")
     sandbox = parser.add_mutually_exclusive_group()
     sandbox.add_argument(
@@ -263,29 +247,17 @@ def main() -> int:
         choices=["read-only", "workspace-write", "danger-full-access"],
         help="Sandbox policy (default: workspace-write)",
     )
-    sandbox.add_argument("--full", action="store_true", help="Shortcut for -s danger-full-access (browser/network)")
-    sandbox.add_argument("--readonly", action="store_true", help="Shortcut for -s read-only (audit/review)")
+    sandbox.add_argument("--full", dest="sandbox", action="store_const", const="danger-full-access",
+                         help="Shortcut for -s danger-full-access (browser/network)")
+    sandbox.add_argument("--readonly", dest="sandbox", action="store_const", const="read-only",
+                         help="Shortcut for -s read-only (audit/review)")
     parser.add_argument(
         "-a",
         "--approval",
         choices=["never", "on-request"],
         help="Approval policy (default: never)",
     )
-    ns = parse_args(parser)
-
-    if ns.skills:
-        return cmd_list_skills()
-
-    if ns.list:
-        wd = ns.args[0] if ns.args else None
-        return list_sessions(query_sessions(wd, ns.limit), "No active interactive Codex sessions found.")
-
-    if ns.full:
-        ns.sandbox = "danger-full-access"
-    elif ns.readonly:
-        ns.sandbox = "read-only"
-
-    return CodexSession.run(parser, ns, query_sessions)
+    return CodexSession.run(parser, query_sessions, skills)
 
 
 if __name__ == "__main__":

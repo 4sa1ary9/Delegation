@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""opencode-worker: Launch and coordinate interactive OpenCode CLI inside
-Ghostty or Herdr TUI.
-
-Usage:
-  opencode-worker <workdir> "<prompt>"
-  opencode-worker <workdir> - <<'EOF' ... EOF
-  opencode-worker --resume <SESSION_ID> <workdir> "<prompt>"
-  opencode-worker --last <workdir> "<prompt>"
-  opencode-worker --watch <SESSION_ID>
-  opencode-worker --reply <SESSION_ID> [--question-id <ID>] "<answer>"
-  opencode-worker --list [workdir]
-  opencode-worker --skills
-"""
+"""Interactive OpenCode worker for Herdr TUI."""
 
 import json
 import sqlite3
@@ -21,8 +9,7 @@ import uuid
 from pathlib import Path
 
 from agent_worker import (
-    visible_entries, Session, WAITING, db_rows, fail, list_sessions, parse_args,
-    recent_sessions, worker_parser,
+    Session, WAITING, db_rows, fail, recent_sessions, skill_entries, visible_entries, worker_parser,
 )
 
 OPENCODE_CONFIG_DIR = Path.home() / ".config" / "opencode"
@@ -225,30 +212,18 @@ class OpenCodeSession(Session):
                     None if self.id else discover, "OpenCode session not found, check the original terminal.")
 
 
-def cmd_list_skills() -> int:
-    roots = OPENCODE_CONFIG_DIR / "skills", Path.home() / ".agents" / "skills", Path.home() / ".claude" / "skills"
-    found = [f"{p.name}  ({p.parent})" for p in visible_entries(*roots) if p.is_dir() or p.is_symlink()]
+def skills() -> list[str]:
+    found = skill_entries(OPENCODE_CONFIG_DIR / "skills", Path.home() / ".claude/skills", directories_only=True)
     for p in visible_entries(OPENCODE_CONFIG_DIR / "plugins"):
         if p.name not in ("package.json", "node_modules"):
             found.append(f"plugin:{p.name}  ({p.parent})")
-    print("\n".join(found) or "No OpenCode skills or plugins found.")
-    return 0
+    return found
 
 
 def main() -> int:
-    parser = worker_parser("List recent OpenCode sessions (optional workdir)",
-                           "List installed OpenCode skills and plugins")
+    parser = worker_parser()
     parser.add_argument("--no-auto", action="store_true", default=None, help="Disable --auto permission approval")
-    ns = parse_args(parser)
-
-    if ns.skills:
-        return cmd_list_skills()
-
-    if ns.list:
-        wd = ns.args[0] if ns.args else None
-        return list_sessions(query_sessions(wd, ns.limit), "No active OpenCode sessions found.")
-
-    return OpenCodeSession.run(parser, ns, query_sessions)
+    return OpenCodeSession.run(parser, query_sessions, skills)
 
 
 if __name__ == "__main__":

@@ -1,29 +1,15 @@
 #!/usr/bin/env python3
-"""claude-worker: Launch and coordinate interactive Claude Code CLI inside
-Ghostty or Herdr TUI.
-
-Usage:
-  claude-worker <workdir> "<prompt>"
-  claude-worker <workdir> - <<'EOF' ... EOF
-  claude-worker --resume <SESSION_ID> <workdir> "<prompt>"
-  claude-worker --last <workdir> "<prompt>"
-  claude-worker --watch <SESSION_ID>
-  claude-worker --reply <SESSION_ID> [--question-id <ID>] "<answer>"
-  claude-worker --list [workdir]
-  claude-worker --skills
-"""
+"""Interactive Claude worker for Herdr TUI."""
 
 import glob
 import json
 import os
 import sys
 import uuid
-from datetime import datetime
 from pathlib import Path
 
 from agent_worker import (
-    visible_entries, JsonlTurn, Session, WAITING, fail, json_record, list_sessions, parse_args,
-    reverse_records, worker_parser,
+    JsonlTurn, Session, WAITING, fail, json_record, recent_sessions, reverse_records, skill_entries, worker_parser,
 )
 
 CLAUDE_HOME = Path.home() / ".claude"
@@ -61,7 +47,7 @@ def read_session_summary(path: Path, real_wd: str | None = None) -> tuple[str | 
                                            and c.get("type") == "text" and c.get("text", "").strip()), None)
     except OSError:
         pass
-    return cwd, " ".join((custom_title or first_user or "").split())[:72]
+    return cwd, custom_title or first_user or ""
 
 
 def query_sessions(workdir: str | None = None, limit: int = 15) -> list[tuple]:
@@ -73,23 +59,17 @@ def query_sessions(workdir: str | None = None, limit: int = 15) -> list[tuple]:
                 files.append((path.stat().st_mtime, path))
             except OSError:
                 continue
-    results = []
-    for modified, path in sorted(files, key=lambda row: row[0], reverse=True):
-        cwd, title = read_session_summary(path, real_wd)
-        if real_wd and not cwd:
-            continue
-        ts = datetime.fromtimestamp(modified).strftime("%Y-%m-%d %H:%M")
-        results.append((path.stem, ts, cwd or "", title))
-        if len(results) >= limit:
-            break
-    return results
+
+    def rows():
+        for modified, path in sorted(files, reverse=True):
+            cwd, title = read_session_summary(path, real_wd)
+            yield path.stem, cwd, title, modified
+
+    return recent_sessions(rows(), real_wd, limit)
 
 
-def cmd_list_skills() -> int:
-    roots = CLAUDE_HOME / "skills", Path.home() / ".agents" / "skills", CLAUDE_HOME / "commands"
-    found = [f"/{p.stem if p.is_file() else p.name}  ({p.parent})" for p in visible_entries(*roots)]
-    print("\n".join(found) or "No Claude Code skills or commands found.")
-    return 0
+def skills() -> list[str]:
+    return skill_entries(CLAUDE_HOME / "skills", CLAUDE_HOME / "commands", prefix="/")
 
 
 class ClaudeTurn(JsonlTurn):
@@ -189,24 +169,14 @@ class ClaudeSession(Session):
 
 
 def main() -> int:
-    parser = worker_parser("List recent Claude Code sessions (optional workdir)",
-                           "List installed Claude Code skills and commands")
+    parser = worker_parser()
     parser.add_argument("-m", "--model", help="Override model (e.g. opus, sonnet)")
     parser.add_argument(
         "--permission-mode",
         choices=["bypassPermissions", "auto", "acceptEdits", "dontAsk", "plan", "manual"],
         help="Claude Code permission mode (default: bypassPermissions)",
     )
-    ns = parse_args(parser)
-
-    if ns.skills:
-        return cmd_list_skills()
-
-    if ns.list:
-        wd = ns.args[0] if ns.args else None
-        return list_sessions(query_sessions(wd, ns.limit), "No Claude Code sessions found.")
-
-    return ClaudeSession.run(parser, ns, query_sessions)
+    return ClaudeSession.run(parser, query_sessions, skills)
 
 
 if __name__ == "__main__":

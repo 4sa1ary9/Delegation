@@ -2,14 +2,13 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
-    <img alt="Delegation · 在 Ghostty 和 Herdr TUI 中委派编程任务" src=".github/assets/banner-light.svg" width="100%">
+    <img alt="Delegation · 在 Herdr TUI 中委派编程任务" src=".github/assets/banner-light.svg" width="100%">
   </picture>
 </p>
 
 <p align="center">
   <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
-  <img alt="Ghostty" src="https://img.shields.io/badge/Ghostty-111111?style=flat-square">
   <a href="#herdr-tui"><img alt="Herdr TUI" src="https://img.shields.io/badge/Herdr-TUI-087F78?style=flat-square"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
@@ -43,14 +42,14 @@
 
 | 方式 | 要求 | 获取 |
 | :-- | :-- | :-- |
-| **Release 压缩包** | macOS、Ghostty 或 Herdr TUI、Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
+| **Release 压缩包** | macOS、Herdr TUI、Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
 | **Git 克隆** | 同上，另需 Git | `git clone https://github.com/4sa1ary9/Deleggation.git` |
 
-开始前确认：
+> **版本选择** · 主线 `main` 使用 Herdr TUI。不装 Herdr 时可选 `ghostty` 分支的经典版（0.1.0）。两版共用命令名，切换前先用原版卸载脚本移除链接。
 
-- 默认使用 [Ghostty](https://ghostty.org/)。也可以只安装 [Herdr TUI](https://herdr.dev/tui/) 并启动服务，详见下方说明。
+- 安装 [Herdr TUI](https://herdr.dev/tui/)，在一个终端里运行 `herdr` 并保持运行。无需桌面版。
 - 终端里的 `python3 --version` 为 3.10 或更高。
-- 要用的 CLI（`codex`、`claude`、`opencode` v2、`agy`）已安装并完成登录，在 所选终端 的 shell `PATH` 中可用。
+- 要用的 CLI（`codex`、`claude`、`opencode` v2、`agy`）已安装并完成登录，在 Herdr 的 shell `PATH` 中可用。
 - `~/.local/bin` 已加入 `PATH`；还没有的话，把下面一行加入 `~/.zshrc` 后重开终端：
 
   ```bash
@@ -128,25 +127,23 @@ opencode-worker --scene work "$PWD" - <<'TASK'
 TASK
 ```
 
-- 首次通过 AppleScript 控制 Ghostty 时，macOS 会请求自动化权限，按提示允许。
 - 等待期间约每分钟在 stderr 报告耗时和最近工具名；stdout 最后一行保留 `SESSION_ID=...`。
 - 默认最多等待 1800 秒（`--timeout` 可改）。超时会保留原进程，有会话 ID 时可用 `--watch` 或 `--wait` 继续。
 - 运行 `*-worker --help` 查看全部参数；各入口的模型、权限选项见[文档](#文档)。
 
 ## Herdr TUI
 
-先运行 `herdr`，让它保持运行。在项目目录里从任意终端执行以下命令。这里用的是 [Herdr TUI 的 Socket API](https://herdr.dev/tui/docs/socket-api/)，已在 0.9.5 上测试，无需安装 Herdr.app 或 hc。
+在项目目录里从任意终端执行以下命令。Worker 通过 [Herdr TUI 的 Socket API](https://herdr.dev/tui/docs/socket-api/) 创建任务，已在 0.9.5 上测试。
 
 ```bash
-codex-worker --terminal herdr --scene review "$PWD" "检查当前改动，列出回归风险"
+codex-worker --scene review "$PWD" "检查当前改动，列出回归风险"
 ```
 
 - **一个项目一个工作区**。同一 Git 仓库的子目录和 worktree 复用同一 Workspace，各任务新建 Tab。非 Git 项目按实际路径分组。标签显示 CLI、场景和目录。
-- **终端和对话分开管理**。`HERDR_PANE_ID` 用来定位面板，`SESSION_ID` 用于续接原生对话。运行中的会话始终使用原终端。`--new-window` 仅适用于 Ghostty。
+- **终端和对话分开管理**。`HERDR_PANE_ID` 用来定位面板，`SESSION_ID` 用于续接原生对话。运行中的会话始终使用原终端。
 - **目录信任**默认手动确认。若你信任所有派发任务的目录，在 `~/.config/delegation/folder-trust` 写入 `all`。四个 worker 在 Herdr 中共用这个设置，适用于新任务和需要重新启动 CLI 的续接。删除该文件可关闭后续自动确认，已被 CLI 记住的信任记录仍然有效。
-- **启动期间**，worker 核对本次启动的前台进程、面板、工作目录和可见菜单，仅对能识别的目录信任选项按一次确认。面板文字不会保存。收到 `TRUST_SUBMITTED` 表示已发送按键，继续等待原任务。遇到 `ACTION=ASK_USER` 时检查原面板。路径被截断、选项不明确、登录、Hooks 或工具授权都需要人工处理。Ghostty 单独运行时仍由用户确认。
+- **启动期间**，worker 核对本次启动的前台进程、面板、工作目录和可见菜单，仅对能识别的目录信任选项按一次确认。面板文字不会保存。收到 `TRUST_SUBMITTED` 表示已发送按键，继续等待原任务。遇到 `ACTION=ASK_USER` 时检查原面板。路径被截断、选项不明确、登录、Hooks 或工具授权都需要人工处理。
 - **会话建立后**，`--watch` 或 `--status` 可能返回 `BLOCKED`。先查看原面板。收到 `NEEDS_INPUT` 再按问题 ID 回复。Herdr 的状态不能证明任务已经完成。
-- 新会话默认使用 Ghostty。可设置 `DELEGATION_TERMINAL=herdr`，或在 `~/.config/delegation/terminal` 写入一行 `herdr`。单次 `--terminal` 优先。无法连接时不会改派到另一个终端。
 
 ## 实际场景
 
@@ -195,7 +192,7 @@ claude-worker --last "$PWD" "补充一个边界情况"
 - 按 [Skill 中的监听步骤](SKILL.md#本机委派期间持续监听) 在后台运行 `--watch`。每次返回一个尚未送达的问题、提醒或本轮结果。收到问题或提醒后立即再挂一个监听。同一轮的送达和发送记录只保存 ID，正文从原生会话读取。监听进程退出后可以重新接上，无常驻服务。
 - `--status` 核对全部待答问题和提醒，即使已送达也可见。`--wait` 继续等首个待答问题或最终结果。二者与启动命令都不消耗监听事件，按 `SESSION_ID` 与 `QUESTION_ID` 或 `MESSAGE_ID` 去重。结束后待答问题标为 `EXPIRED_QUESTION_ID`，仅供核对。每个会话只跟踪最近一次委派。
 - `--reply` 带 `--question-id` 时等该问题的回复确认后返回，保留原监听。省略 ID 时只允许单个待答问题，并沿用原来的等待行为。遇到多个无法精确选择的交互表单、过期问题或原进程身份不符时停止。未确认发送先检查原标签，避免重复提交。
-- `--new-window` 为新启动的 CLI 打开窗口。`--close` 仅在成功完成且仍能核实原进程空闲时尝试关闭，超时、提问或忙碌时保留现场。`--skills` 查询本机技能。
+- `--close` 仅在成功完成且仍能核实原进程空闲时尝试关闭，超时、提问或忙碌时保留现场。`--skills` 查询本机技能。
 - 预先记录的启动参数用于后续续接，不跟踪用户在 TUI 中临时切换的配置。旧记录没有参数时无法安全复用活动标签。首次续接已关闭的旧会话时请明确指定受限权限。
 
 | 退出码 | 含义与下一步 |
@@ -213,7 +210,7 @@ claude-worker --last "$PWD" "补充一个边界情况"
 
 ### 系统与 CLI 权限
 
-Ghostty 通过 macOS 自动化接口接收命令，首次使用可能要求授权。Herdr TUI 使用本机 Unix socket。能访问此 socket 的进程可以控制终端，请勿公开或转发它。两种方式都沿用所选 CLI 的账号和配置。
+Herdr TUI 使用本机 Unix socket。能访问此 socket 的进程可以控制终端，请勿公开或转发它。各 CLI 沿用自己的账号和配置。
 
 各 worker 沿用对应 CLI 自己的权限模型：
 
@@ -238,7 +235,7 @@ Ghostty 通过 macOS 自动化接口接收命令，首次使用可能要求授�
 
 - **本机支持 macOS**。依赖 zsh 和各 CLI 在 macOS 的数据目录。远程环境见 [SSH 指南](guides/remote.md)。
 - **跟随 CLI 本机格式。** 新会话识别、历史列表和提问解析读取各 CLI 的 JSONL/SQLite/日志格式；CLI 升级改变格式后可能需要更新 worker。`--list` 只反映对应 CLI 已有的本机数据。
-- **依赖交互式终端。** CLI 必须在 所选终端 的 shell `PATH` 中可用并已完成登录；首次启动可能被 CLI 的审批、Hook、信任目录提示或权限弹窗挡住，需要用户在 所选终端 标签页里处理。worker 超时或中断不会杀死原进程，也不保证自动回收标签页。
+- **交互式会话**。登录、Hooks 或权限提示可能需要你在 Herdr 面板里处理。超时或中断后原进程仍可能运行，请先检查原面板。
 - **监听时限**。每次 `--watch` 交付一个事件或本轮结果。主助手要主动续接监听，恢复后用 `--status` 补查。每个会话只追踪最近一轮。
 - **只读与检查不是安全边界。** Git 检查只对比工作目录的状态元数据，可能被并发编辑、其他进程或先改后还原绕过，也不覆盖被忽略文件、子模块外部状态或工作目录之外的变化；对 OpenCode 和 Antigravity，只读主要靠任务说明。结果需要主助手核实。
 - **问答接管有边界。** 只识别各 CLI 中可解析的提问形式；遇到多个无法精确选择的表单、过期问题、pid/标签身份不符或回复未确认时会停止，要求回原标签页核对，不要盲目重发。
@@ -253,7 +250,7 @@ python3 -B -m unittest discover -s tests
 ./scripts/package.sh 0.2.0 HEAD
 ```
 
-维护者推送 `v0.2.0` 这样的版本标签后，[发布工作流](.github/workflows/release.yml) 会在 macOS 上重新打包、解压并运行测试。全部通过后生成附带压缩包的 GitHub Release 草稿，维护者核对说明和附件后再公开。
+从对应分支打版本标签。`main` 的 Herdr 版从 `v0.2.0` 开始，`ghostty` 的经典版保留 `v0.1.0`，无需随主线重复发版。推送标签后，[发布工作流](.github/workflows/release.yml) 会在 macOS 上打包、解压并运行测试。通过后生成 GitHub Release 草稿，发布前核对版本、标题和附件。
 
 ## 文档
 

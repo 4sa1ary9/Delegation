@@ -88,10 +88,10 @@ class HerdrTests(unittest.TestCase):
                 herdr.send(state, "s", text="never deliver", answering=True)
             self.assertFalse(any("send" in call.args[1] for call in api.call_args_list))
 
-    def test_resume_uses_original_terminal_even_if_default_changed(self):
-        ns = argparse.Namespace(scene=None, reply=None, terminal=None, new_window=False)
+    def test_resume_uses_original_pane(self):
+        ns = argparse.Namespace(scene=None, reply=None)
         with tempfile.TemporaryDirectory() as folder, patch.object(shared, "STATE_DIR", Path(folder)), \
-                patch.dict(os.environ, DELEGATION_TERMINAL="ghostty"), patch("sys.stderr", new_callable=io.StringIO):
+                patch("sys.stderr", new_callable=io.StringIO):
             state = dict(token="old", pid=42, terminal_id="t1", cursor=0, workdir=folder, settings={},
                          herdr={"socket": "/original", "pane": "w1:p1"})
             shared.save_session_state("s", state)
@@ -108,21 +108,15 @@ class HerdrTests(unittest.TestCase):
                 for key in ("herdr", "pid", "terminal_id"):
                     self.assertEqual(bound[key], state[key])
                 self.assertNotEqual(bound["token"], state["token"])
-                ns.terminal = "ghostty"
-                with self.assertRaises(SystemExit) as error:
-                    session.submit(folder, "wrong terminal")
-                self.assertEqual(error.exception.code, 21)
                 send.assert_called_once()
 
-    def test_unavailable_server_never_opens_ghostty(self):
+    def test_unavailable_server_reports_how_to_start_it(self):
         with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {
                 "HOME": home, "HERDR_SOCKET_PATH": home + "/absent"}):
-            with patch.object(shared, "launch_in_ghostty") as ghostty, self.assertRaisesRegex(OSError, "Herdr"):
+            with self.assertRaisesRegex(OSError, "Start herdr"):
                 session = shared.Session(argparse.Namespace(), None)
-                session.backend = "herdr"
                 session.state = {"scene": None}
                 session.launch(home, "task", ["unused"], None, "failed")
-            ghostty.assert_not_called()
 
     @unittest.skipUnless(shutil.which("herdr") and sys.platform == "darwin", "requires macOS Herdr TUI")
     def test_live_tui_grouping_input_and_blocked_notification(self):
@@ -158,7 +152,7 @@ class HerdrTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q", repo], check=True)
         subdir = repo / "app"
         subdir.mkdir()
-        ns = argparse.Namespace(timeout=6, new_window=False)
+        ns = argparse.Namespace(timeout=6)
         policy = home / ".config/delegation/folder-trust"
         policy.parent.mkdir(parents=True)
         policy.write_text("all\n")
@@ -174,7 +168,6 @@ print -r -- "$answer" > accepted
 read -r
 """
         first = shared.Session(ns, None)
-        first.backend = "herdr"
         first.state = dict(scene=None, workdir=str(repo))
         first.launch(str(repo), "task", ["/bin/zsh", "-fc", cli],
                      lambda: "first" if (repo / "accepted").exists() else None, "Trust not confirmed")
@@ -184,7 +177,6 @@ read -r
         sessions = []
         for i, path in enumerate((repo, subdir, home)):
             session = shared.Session(ns, f"s{i}")
-            session.backend = "herdr"
             session.state = dict(token="t", scene="review", workdir=str(path), cursor=0, before=None)
             session.launch(str(path), "task", ["/bin/zsh", "-fc", 'while IFS= read -r line; do print -r -- "$line" > received; done'],
                            None, "test shell failed")

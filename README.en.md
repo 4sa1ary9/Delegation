@@ -2,14 +2,13 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
-    <img alt="Delegation · Interactive CLI workers for Ghostty and Herdr TUI" src=".github/assets/banner-light.svg" width="100%">
+    <img alt="Delegation · Interactive CLI workers for Herdr TUI" src=".github/assets/banner-light.svg" width="100%">
   </picture>
 </p>
 
 <p align="center">
   <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
-  <img alt="Ghostty" src="https://img.shields.io/badge/Ghostty-111111?style=flat-square">
   <a href="#herdr-tui"><img alt="Herdr TUI" src="https://img.shields.io/badge/Herdr-TUI-087F78?style=flat-square"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
@@ -43,14 +42,14 @@ Ask Claude Code to implement a feature, then have Codex review the diff. Open ei
 
 | Distribution | Requirements | Get it |
 | :-- | :-- | :-- |
-| **Release tarball** | macOS, Ghostty or Herdr TUI, Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
+| **Release tarball** | macOS, Herdr TUI, Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
 | **Git clone** | Same as above, plus Git | `git clone https://github.com/4sa1ary9/Deleggation.git` |
 
-Before you start:
+> **Choose an edition** · The `main` branch uses Herdr TUI. For Ghostty without Herdr, use the classic edition on the `ghostty` branch (0.1.0). Both editions install the same commands. Uninstall the old links before switching.
 
-- [Ghostty](https://ghostty.org/) is the default. You can also use [Herdr TUI](https://herdr.dev/tui/) alone. Start it before dispatching.
+- Install [Herdr TUI](https://herdr.dev/tui/), run `herdr` in a terminal and leave it running. The desktop app is optional.
 - `python3 --version` reports 3.10 or later.
-- The CLI you want to use (`codex`, `claude`, `opencode` v2 or `agy`) is installed, signed in, and available on `PATH` in the terminal's shell.
+- The CLI you want to use (`codex`, `claude`, `opencode` v2 or `agy`) is installed, signed in, and available on `PATH` in the Herdr shell.
 - `~/.local/bin` is on `PATH`. If not, add this line to `~/.zshrc` and open a new terminal:
 
   ```bash
@@ -128,25 +127,23 @@ Implement the agreed interface in the specified module and list the changes and 
 TASK
 ```
 
-- The first time AppleScript controls Ghostty, macOS asks for Automation permission. Allow it.
 - While waiting, stderr reports elapsed time and the latest tool about once a minute; the last line of stdout keeps `SESSION_ID=...`.
 - The default timeout is 1800 seconds (set with `--timeout`). The process stays alive on timeout. With a session ID, continue with `--watch` or `--wait`.
 - Run `*-worker --help` for all flags; see [Docs](#docs) for per-worker model and permission options.
 
 ## Herdr TUI
 
-Start `herdr` and leave it running. From any terminal, run the following in your repository. Uses the [Herdr TUI socket API](https://herdr.dev/tui/docs/socket-api/), tested on 0.9.5. No desktop app or hc required.
+Run the following from your repository in any terminal. Workers use the [Herdr TUI socket API](https://herdr.dev/tui/docs/socket-api/), tested on 0.9.5.
 
 ```bash
-codex-worker --terminal herdr --scene review "$PWD" "Review the diff for regressions"
+codex-worker --scene review "$PWD" "Review the diff for regressions"
 ```
 
 - Subdirectories and worktrees in a Git repository share a workspace. Each task opens a tab labeled with the CLI, scene and folder. Outside Git, the resolved directory identifies the project.
-- Use `HERDR_PANE_ID` to find the pane and `SESSION_ID` to resume the native conversation. Live sessions stay in their original terminal. `--new-window` is Ghostty-only.
+- Use `HERDR_PANE_ID` to find the pane and `SESSION_ID` to resume the native conversation. Live sessions stay in their original terminal.
 - Folder trust is manual by default. If you trust every directory you delegate to, write `all` to `~/.config/delegation/folder-trust`. All four workers share this Herdr setting for new tasks and resumed tasks that reopen the CLI. Removing the file disables future automatic confirmations. Trust already saved by a CLI remains in effect.
-- During startup the worker verifies the foreground process, pane, working directory and visible menu. It confirms a recognized folder trust option once and does not store the screen text. `TRUST_SUBMITTED` means the keys were sent. Wait for the original task. For `ACTION=ASK_USER`, inspect the pane. Truncated paths, ambiguous menus, sign-in, hooks, tool permissions and standalone Ghostty require manual handling.
+- During startup the worker verifies the foreground process, pane, working directory and visible menu. It confirms a recognized folder trust option once and does not store the screen text. `TRUST_SUBMITTED` means the keys were sent. Wait for the original task. For `ACTION=ASK_USER`, inspect the pane. Truncated paths, ambiguous menus, sign-in, hooks and tool permissions require manual handling.
 - If `--watch` or `--status` returns `BLOCKED`, inspect the original pane. Reply by ID only for `NEEDS_INPUT`. Terminal status alone cannot confirm completion.
-- New sessions default to Ghostty. Set `DELEGATION_TERMINAL=herdr` or put `herdr` in `~/.config/delegation/terminal`. The explicit `--terminal` flag wins. A connection error never redirects a task to another terminal.
 
 ## Real-world scenarios
 
@@ -195,7 +192,7 @@ claude-worker --last "$PWD" "Add one more edge case"
 - Run `--watch` in the background following the [skill's monitoring steps](SKILL.md#本机委派期间持续监听). Each call returns one undelivered question, reminder or turn end. After receiving a question or reminder, attach the next watcher immediately. Delivery and send records store only IDs; bodies are read from the native session. A watcher can be reattached after it exits; there is no daemon.
 - `--status` shows all pending questions and reminders, even delivered ones. `--wait` keeps waiting for the first pending question or final result. Neither they nor task launch consume watch events; deduplication uses `SESSION_ID` with `QUESTION_ID` or `MESSAGE_ID`. At turn end, pending questions are marked `EXPIRED_QUESTION_ID` for reference. Each session tracks only its latest delegation.
 - With `--reply --question-id`, the command waits until that answer is confirmed and keeps the watch state. Without an ID it accepts only a single pending question and keeps the previous waiting behavior. It stops on multiple forms that cannot be selected precisely, stale questions, or a process identity mismatch. If sending is unconfirmed, inspect the original tab before retrying to avoid double submission.
-- `--new-window` opens a new window for a new CLI. `--close` closes the tab only after a successful turn when the original process is still verifiably idle; timeouts, questions and busy states keep the tab. `--skills` lists local skills.
+- `--close` closes the tab only after a successful turn when the original process is still verifiably idle; timeouts, questions and busy states keep the tab. `--skills` lists local skills.
 - Saved launch flags are reused for continuation and do not track options toggled inside the TUI. Old records without flags cannot safely reuse a live tab. When resuming a closed old session for the first time, pass restricted permissions explicitly.
 
 | Exit code | Meaning and next step |
@@ -213,7 +210,7 @@ claude-worker --last "$PWD" "Add one more edge case"
 
 ### System and CLI permissions
 
-Ghostty uses macOS Automation and may prompt for permission. Herdr TUI uses a local Unix socket. Access to this socket allows terminal control. Keep it private. Both backends use your existing CLI accounts.
+Herdr TUI uses a local Unix socket. Access to this socket allows terminal control. Keep it private. Each CLI uses its existing account and configuration.
 
 Each worker inherits its CLI's own permission model:
 
@@ -238,7 +235,7 @@ CLI flags control permissions. Read-only scenes in OpenCode and Antigravity rely
 
 - **macOS host**. Requires zsh and native macOS CLI storage paths. See the [SSH guide](guides/remote.md) for remote hosts.
 - **Tied to local CLI formats.** New-session discovery, history listing and question parsing read each CLI's JSONL/SQLite/log formats; CLI upgrades that change those formats may require worker updates. `--list` only reflects local data the CLI already has.
-- **Depends on an interactive terminal.** The CLI must be available on the terminal's shell `PATH` and already signed in. Startup may block on CLI approval prompts, hooks, directory-trust prompts or permission dialogs that the user must handle in the the terminal tab. Timeouts and interruptions do not kill the original process and do not guarantee tab cleanup.
+- **Interactive sessions.** Sign-in, hooks and permissions may need attention in the Herdr pane. Check the original pane after a timeout or interruption. The CLI may still be running.
 - **Watching**. Each `--watch` returns one event or the current result. Start it again after an event and reconcile with `--status` after interruptions. Only the latest delegated turn is tracked.
 - **Read-only checks are not a security boundary.** Git checks compare working-directory status metadata and can be defeated by concurrent edits, other processes, or edit-then-revert; they do not cover ignored files, external states or changes outside the working directory. For OpenCode and Antigravity, read-only behavior relies mainly on task instructions. The lead must verify results.
 - **Question and reply handling has edges.** Only parseable question forms are handled. Multiple forms that cannot be selected precisely, stale questions, process/tab identity mismatches or unconfirmed replies stop the command; inspect the original tab and never blindly resend.
@@ -253,7 +250,7 @@ python3 -B -m unittest discover -s tests
 ./scripts/package.sh 0.2.0 HEAD
 ```
 
-Pushing a version tag such as `v0.2.0` triggers the [release workflow](.github/workflows/release.yml) on macOS. It tests the extracted package and prepares a draft GitHub Release with the archive attached. Review the notes and asset before publishing.
+Tag each edition on its own branch. Herdr starts at `v0.2.0` on `main`. The classic edition stays at `v0.1.0` on `ghostty` and has its own release cycle. On a tag push, the [release workflow](.github/workflows/release.yml) tests the extracted package on macOS and creates a draft. Check the edition, title and asset before publishing.
 
 ## Docs
 

@@ -2,14 +2,13 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
-    <img alt="Delegation · Ghostty と Herdr TUI で開発タスクを委任" src=".github/assets/banner-light.svg" width="100%">
+    <img alt="Delegation · Herdr TUI で開発タスクを委任" src=".github/assets/banner-light.svg" width="100%">
   </picture>
 </p>
 
 <p align="center">
   <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
-  <img alt="Ghostty" src="https://img.shields.io/badge/Ghostty-111111?style=flat-square">
   <a href="#herdr-tui"><img alt="Herdr TUI" src="https://img.shields.io/badge/Herdr-TUI-087F78?style=flat-square"></a>
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
@@ -43,14 +42,14 @@
 
 | 配布形態 | 必要条件 | 入手方法 |
 | :-- | :-- | :-- |
-| **Release の tar.gz** | macOS、Ghostty または Herdr TUI、Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
+| **Release の tar.gz** | macOS、Herdr TUI、Python 3.10+ | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
 | **Git クローン** | 上記に加えて Git | `git clone https://github.com/4sa1ary9/Deleggation.git` |
 
-開始前に確認してください：
+> **エディションの選択** · `main` は Herdr TUI を使用します。Herdr を使わず Ghostty で起動する場合は `ghostty` ブランチのクラシック版（0.1.0）を選択してください。コマンド名は共通のため、切り替える前に旧版のリンクをアンインストールしてください。
 
-- 既定は [Ghostty](https://ghostty.org/) です。[Herdr TUI](https://herdr.dev/tui/) だけでも利用できます。事前に起動してください。
+- [Herdr TUI](https://herdr.dev/tui/) をインストールし、ターミナルで `herdr` を起動したままにします。デスクトップ版は不要です。
 - `python3 --version` が 3.10 以上。
-- 使う CLI（`codex`、`claude`、`opencode` v2、`agy`）がインストール・ログイン済みで、利用するターミナル のシェルの `PATH` から実行できる。
+- 使う CLI（`codex`、`claude`、`opencode` v2、`agy`）がインストール・ログイン済みで、Herdr のシェルの `PATH` から実行できる。
 - `~/.local/bin` が `PATH` に含まれている。含まれていない場合は、次の行を `~/.zshrc` に追加してターミナルを開き直します：
 
   ```bash
@@ -128,25 +127,23 @@ opencode-worker --scene work "$PWD" - <<'TASK'
 TASK
 ```
 
-- 初めて AppleScript で Ghostty を制御するとき、macOS が Automation の許可を尋ねます。許可してください。
 - 待機中は約 1 分ごとに経過時間と直近のツール名を stderr に出力し、stdout の最終行に `SESSION_ID=...` を残します。
 - 既定のタイムアウトは 1800 秒です（`--timeout` で変更）。タイムアウト後もプロセスは残ります。セッション ID があれば `--watch` または `--wait` で続行できます。
 - すべての引数は `*-worker --help` で確認できます。入口ごとのモデルと権限の指定は[ドキュメント](#ドキュメント)を参照してください。
 
 ## Herdr TUI
 
-`herdr` を起動したまま、任意のターミナルからプロジェクト内で次のコマンドを実行します。[Herdr TUI のソケット API](https://herdr.dev/tui/docs/socket-api/) を使用し、0.9.5 でテストしています。Herdr.app と hc は不要です。
+任意のターミナルからプロジェクト内で次のコマンドを実行します。[Herdr TUI のソケット API](https://herdr.dev/tui/docs/socket-api/) を使用し、0.9.5 でテストしています。
 
 ```bash
-codex-worker --terminal herdr --scene review "$PWD" "変更による不具合を確認してください"
+codex-worker --scene review "$PWD" "変更による不具合を確認してください"
 ```
 
 - Git リポジトリ内のサブディレクトリと worktree は同じワークスペースを使います。タスクごとに CLI、シーン、ディレクトリ名を付けたタブを開きます。Git 外では実パスでまとめます。
-- `HERDR_PANE_ID` はペインの位置、`SESSION_ID` は会話の再開に使います。実行中の会話は元の端末で続きます。`--new-window` は Ghostty 専用です。
+- `HERDR_PANE_ID` はペインの位置、`SESSION_ID` は会話の再開に使います。実行中の会話は元の端末で続きます。
 - ディレクトリの信頼は既定で手動承認です。すべての作業ディレクトリを信頼する場合は `~/.config/delegation/folder-trust` に `all` と書きます。Herdr では 4 種類の worker が新規起動時と CLI の再起動を伴う再開時にこの設定を使います。ファイルを削除すると以後の自動承認を停止できます。各 CLI が保存した信頼設定は残ります。
-- 起動時に前面のプロセス、ペイン、作業ディレクトリと表示中のメニューを照合し、識別できたディレクトリの信頼だけを一度承認します。画面の内容は保存しません。`TRUST_SUBMITTED` はキーの送信を示します。元のタスクを待ってください。`ACTION=ASK_USER` が出た場合はペインを確認します。省略されたパス、不明な選択肢、ログイン、フック、ツール権限、単独の Ghostty は手動で対応します。
+- 起動時に前面のプロセス、ペイン、作業ディレクトリと表示中のメニューを照合し、識別できたディレクトリの信頼だけを一度承認します。画面の内容は保存しません。`TRUST_SUBMITTED` はキーの送信を示します。元のタスクを待ってください。`ACTION=ASK_USER` が出た場合はペインを確認します。省略されたパス、不明な選択肢、ログイン、フック、ツール権限 は手動で対応します。
 - `--watch` や `--status` が `BLOCKED` を返した場合は元のペインを確認します。`NEEDS_INPUT` のときだけ ID を指定して回答してください。端末の状態だけでは完了を判定しません。
-- 新規セッションの既定は Ghostty です。`DELEGATION_TERMINAL=herdr` を設定するか、`~/.config/delegation/terminal` に `herdr` と書きます。`--terminal` が優先されます。接続に失敗した場合は別の端末で再実行しません。
 
 ## 実際の使い方
 
@@ -195,7 +192,7 @@ claude-worker --last "$PWD" "境界ケースをもう 1 つ補う"
 - [Skill の監視手順](SKILL.md#本机委派期间持续监听)に従って `--watch` をバックグラウンドで動かします。1 回の呼び出しは未配信の質問、リマインダー、ターン終了のいずれか 1 件を返します。質問やリマインダーを受け取ったら、すぐに次の監視を付けます。同一ターンの配信・送信記録に保存するのは ID だけで、本文はネイティブセッションから読みます。監視プロセスが終了しても付け直せます。常駐サービスはありません。
 - `--status` は配信済みも含めてすべての未回答の質問とリマインダーを確認できます。`--wait` は最初の質問または最終結果まで待ち続けます。どちらも起動コマンドも監視イベントを消費せず、`SESSION_ID` と `QUESTION_ID` または `MESSAGE_ID` で重複を除きます。終了後、未回答の質問は確認用に `EXPIRED_QUESTION_ID` と表示されます。各セッションが追跡するのは直近の委譲だけです。
 - `--reply` に `--question-id` を付けると、その回答が確認されるまで待ってから戻り、元の監視を保ちます。ID を省略できるのは未回答の質問が 1 件だけのときで、従来の待機動作を引き継ぎます。正確に選べない複数の入力フォーム、期限切れの質問、元プロセスの識別不一致では停止します。送信が未確認のときは元のタブを確認し、二重投稿を避けます。
-- `--new-window` は新しい CLI 用に新しいウィンドウを開きます。`--close` は正常終了し、元のプロセスがまだアイドルだと確認できたときだけ閉じようとします。タイムアウト、質問中、ビジー状態では現場を残します。`--skills` はローカルのスキルを一覧します。
+- `--close` は正常終了し、元のプロセスがまだアイドルだと確認できたときだけ閉じようとします。タイムアウト、質問中、ビジー状態では現場を残します。`--skills` はローカルのスキルを一覧します。
 - 保存済みの起動引数は続行に使われ、TUI 内で一時的に変えた設定は追跡しません。引数のない古い記録では実行中のタブを安全に再利用できません。閉じた旧セッションを初めて続行するときは、制限した権限を明示してください。
 
 | 終了コード | 意味と次の行動 |
@@ -213,7 +210,7 @@ claude-worker --last "$PWD" "境界ケースをもう 1 つ補う"
 
 ### システムと CLI の権限
 
-Ghostty は macOS のオートメーションを利用し、初回に許可を求めることがあります。Herdr TUI はローカルの Unix ソケットを利用します。端末を操作できるため、ソケットは公開しないでください。いずれも既存の CLI アカウントを使用します。
+Herdr TUI はローカルの Unix ソケットを使用します。端末を操作できるため、ソケットは公開しないでください。各 CLI は既存のアカウントと設定を使います。
 
 各 worker は対応する CLI 自身の権限モデルを引き継ぎます：
 
@@ -238,7 +235,7 @@ Ghostty は macOS のオートメーションを利用し、初回に許可を�
 
 - **macOS 用**。zsh および各 CLI の macOS 用データディレクトリを使用します。リモート環境は [SSH ガイド](guides/remote.md) を参照してください。
 - **CLI のローカル形式に追従。** 新規セッションの識別、履歴一覧、質問解析は各 CLI の JSONL/SQLite/ログ形式を読みます。CLI の更新で形式が変わると worker の更新が必要になる場合があります。`--list` は CLI が既に持っているローカルデータだけを反映します。
-- **対話型ターミナルに依存。** CLI は ターミナル のシェルの `PATH` から使え、ログイン済みである必要があります。初回起動は CLI の承認、Hook、ディレクトリ信頼の確認、権限ダイアログで止まることがあり、ユーザーが ターミナル のタブで対応します。タイムアウトや中断で元のプロセスを終了せず、タブの自動回収も保証しません。
+- **対話型セッション**。ログイン、フック、権限の確認は Herdr のペインで操作する場合があります。タイムアウトや中断の後も CLI が動作している可能性があるため、元のペインを確認してください。
 - **監視**。`--watch` は一度に一件のイベントまたは結果を返します。イベントの後は再実行し、中断後は `--status` で確認します。対象は直近の依頼だけです。
 - **読み取り専用と検査はセキュリティ境界ではありません。** Git 検査は作業ディレクトリの状態メタデータを比較するだけで、同時編集、別プロセス、変更を元に戻す操作で回避され得ます。無視されたファイル、サブモジュールの外部状態、作業ディレクトリ外の変化は対象外です。OpenCode と Antigravity の読み取り専用は主にタスク説明に依存します。結果はリード側で検証してください。
 - **質問と回答の扱いには限界。** 解析できる質問形式のみを扱います。正確に選べない複数フォーム、期限切れの質問、pid やタブの識別不一致、回答未確認では停止し、元のタブを確認するよう求めます。むやみに再送しないでください。
@@ -253,7 +250,7 @@ python3 -B -m unittest discover -s tests
 ./scripts/package.sh 0.2.0 HEAD
 ```
 
-`v0.2.0` のようなタグをプッシュすると、[リリースワークフロー](.github/workflows/release.yml) が macOS でアーカイブを作成し、展開した内容をテストします。成功すると添付ファイル付きの下書きが作成されます。内容を確認してから公開してください。
+各ブランチで個別にタグを付けます。`main` の Herdr 版は `v0.2.0` から開始し、`ghostty` のクラシック版は `v0.1.0` を維持します。タグをプッシュすると [リリースワークフロー](.github/workflows/release.yml) が macOS で展開したパッケージをテストし、下書きを作成します。公開前にバージョン、タイトル、添付ファイルを確認してください。
 
 ## ドキュメント
 
