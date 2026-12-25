@@ -5,6 +5,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -156,6 +157,13 @@ class OpenCodeSession(Session):
 
         return submit_form
 
+    def interrupt(self):
+        # Turns run in the OpenCode service, so closing the TUI alone leaves them running.
+        result = subprocess.run(["opencode", "api", "POST", f"/api/session/{self.id}/interrupt"],
+                                cwd=self.state["workdir"], capture_output=True, text=True, timeout=10)
+        if result.returncode:
+            fail(f"could not interrupt the turn, check the original tab: {result.stderr.strip()[:200]}", 1)
+
     def idle(self):
         return latest_message(self.id)[1] == "idle"
 
@@ -200,7 +208,9 @@ class OpenCodeSession(Session):
             ORDER BY m.seq DESC, p.ordinal DESC LIMIT 1
         """, (self.id, self.state["cursor"])).fetchone()
         tool = part_data(last[0]).get("name") if last else None
-        return f" last_tool={tool}" if tool else ""
+        updated = self.db.execute("SELECT max(time_updated) FROM session_part WHERE session_id=?", (self.id,)).fetchone()[0]
+        quiet = f" quiet={max(0, int(time.time() - updated / 1000))}s" if updated else ""
+        return (f" last_tool={tool}" if tool else "") + quiet
 
     def close_reader(self):
         if hasattr(self, "db"):

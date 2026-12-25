@@ -128,12 +128,23 @@ class HerdrTests(unittest.TestCase):
                 session.state = {"scene": None}
                 session.launch(home, "task", ["unused"], None, "failed")
 
-    @unittest.skipUnless(shutil.which("herdr") and sys.platform == "darwin", "requires macOS Herdr TUI")
+    def test_missing_server_starts_without_the_callers_markers(self):
+        with patch.object(shutil, "which", return_value="/bin/herdr"), \
+                patch.dict(os.environ, {"HOME": "/home/u", "LC_ALL": "C.UTF-8", "CLAUDECODE": "1", "DELEGATION_CHILD": "1"}, clear=True), \
+                patch.object(herdr.subprocess, "Popen") as popen, patch.object(time, "sleep"), \
+                patch.object(herdr, "request", side_effect=[herdr.NotSent(), {"panes": []}]):
+            self.assertTrue(herdr.start_server("/sock"))
+            self.assertEqual(popen.call_args.kwargs["env"], {"HOME": "/home/u", "LC_ALL": "C.UTF-8"})
+            with patch.dict(os.environ, HERDR_SOCKET_PATH="/custom"):
+                self.assertFalse(herdr.start_server("/custom"))
+            popen.assert_called_once()
+
+    @unittest.skipUnless(shutil.which("herdr"), "requires Herdr TUI")
     def test_live_tui_grouping_input_and_blocked_notification(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             home = Path(tmp).resolve()
             env = dict(HOME=str(home), ZDOTDIR=str(home), XDG_CONFIG_HOME=str(home / ".config"),
-                       PATH=os.environ["PATH"], SHELL="/bin/zsh", LANG="en_US.UTF-8")
+                       PATH=os.environ["PATH"], SHELL="/bin/bash", LANG="en_US.UTF-8")
             sock = home / ".config/herdr/sessions/check/herdr.sock"
             server = subprocess.Popen(["herdr", "--session", "check", "server"], env=env, cwd=home,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -168,18 +179,18 @@ class HerdrTests(unittest.TestCase):
         policy.write_text("all\n")
         # An unnamed CLI, no blocked event, and a directory with spaces.
         cli = r"""
-print -rl -- "$PWD" "❯ No, exit" "  Yes, I trust this folder"
-read -k 3 move
+printf '%s\n' "$PWD" "❯ No, exit" "  Yes, I trust this folder"
+read -rsn3 move
 [[ "$move" = $'\e[B' ]] || exit 1
 printf '\033[2J\033[H'
-print -rl -- "$PWD" "  No, exit" "❯ Yes, I trust this folder"
+printf '%s\n' "$PWD" "  No, exit" "❯ Yes, I trust this folder"
 read -r answer
-print -r -- "$answer" > accepted
+echo "$answer" > accepted
 read -r
 """
         first = shared.Session(ns, None)
         first.state = dict(scene=None, workdir=str(repo))
-        first.launch(str(repo), "task", ["/bin/zsh", "-fc", cli],
+        first.launch(str(repo), "task", ["/bin/bash", "-c", cli],
                      lambda: "first" if (repo / "accepted").exists() else None, "Trust not confirmed")
         self.assertEqual((repo / "accepted").read_text(), "\n")
         self.assertTrue(first.startup.attempted)

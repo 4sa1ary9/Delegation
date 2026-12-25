@@ -153,6 +153,130 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn("QUESTION_ID=a", end.stdout)
         self.assertIn("EXPIRED_QUESTION_ID=a", self.cli("codex", "--status", "s").stdout)
 
+    def test_launch_reports_events_and_reply_file_survives_early_return(self):
+        cls = codex["CodexSession"]
+        reply = self.home / "out/reply.md"
+        ns = argparse.Namespace(scene=None, sandbox=None, approval=None, model=None, reply=None, status=None,
+                                wait=None, watch=None, timeout=2, output=str(reply))
+
+        def observe():
+            session = cls(ns, "s")
+            session.path = self.path
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                return session.observe(), out.getvalue()
+
+        with patch.object(shared, "STATE_DIR", self.home), patch.object(cls, "locate"):
+            session = cls(ns, None)
+            with patch.object(session, "start"):
+                session.submit(str(self.home), "task")
+            shared.save_session_state("s", session.state)
+            append(self.path, event("task_started"),
+                   item("function_call", name="send_message_to_user_async", call_id="m", arguments='{"message":"notice"}'),
+                   item("function_call", name="request_user_input_async", call_id="q", arguments="{}"))
+            code, out = observe()
+            self.assertEqual((code, "MESSAGE_ID=m" in out), (0, True))
+            code, out = observe()
+            self.assertEqual((code, "QUESTION_ID=q" in out), (20, True))
+            # Another process without -o collects the result.
+            ns.watch, ns.output = "s", None
+            append(self.path, event("task_complete", last_agent_message="full answer"))
+            code, out = observe()
+            self.assertEqual((code, reply.read_text()), (0, "full answer"))
+            self.assertIn(f"OUTPUT={reply} (11 chars)", out)
+            self.assertNotIn("full answer", out)
+            reply.unlink()
+            reply.parent.rmdir()
+            reply.parent.write_text("not a directory")
+            self.assertIn("full answer", observe()[1])
+
+    def test_running_status_shows_quiet_time_and_agy_retries(self):
+        path = self.home / ".gemini/antigravity-cli/brain/s/.system_generated/logs/transcript_full.jsonl"
+        path.parent.mkdir(parents=True)
+        state = self.home / ".local/state/agy-worker/s.json"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps(dict(workdir=str(self.home), token="t", cursor=0, scene=None, before=None)))
+        tool = {"type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "read_file"}]}
+        append(path, {"type": "USER_INPUT"}, tool,
+               {"type": "ERROR_MESSAGE", "status": "DONE", "error": "API error (attempt 2): stream idle timeout"})
+        os.utime(path, (1, 1))
+        status = self.cli("agy", "--status", "s").stdout
+        self.assertRegex(status, r"STATUS=RUNNING last_tool=read_file quiet=\d{9,}s retry='API error \(attempt 2\)")
+        append(path, tool)
+        status = self.cli("agy", "--status", "s").stdout
+        self.assertRegex(status, r"quiet=\ds")
+        self.assertNotIn("retry=", status)
+
+    def test_blocked_is_rechecked_before_a_launch_returns(self):
+        ns = argparse.Namespace(status=None, wait=None, watch=None, output=None, timeout=5)
+        question = item("function_call", name="request_user_input_async", call_id="q", arguments="{}")
+        done = event("task_complete", last_agent_message="done")
+        with patch.object(shared, "STATE_DIR", self.home), patch("sys.stdout", new_callable=io.StringIO) as out:
+            for second, rows, code, expected in (
+                    ("working", [None, done], 0, "done"),
+                    ("blocked", [None], 0, "STATUS=BLOCKED"),
+                    ("blocked", [question], 20, "QUESTION_ID=q")):
+                shared.save_session_state("s", dict(token="t", workdir=str(self.home), cursor=0, scene=None,
+                                                    before=None, herdr={"pane": "p"}))
+                self.path.write_text(json.dumps(event("task_started")) + "\n")
+                session = codex["CodexSession"](ns, "s")
+                session.path = self.path
+                steps = iter(rows)
+                panes = [{"agent_status": status, "pane_id": "p"} for status in ("blocked", second)]
+                with patch.object(shared.time, "sleep",
+                                  side_effect=lambda _: append(self.path, *filter(None, [next(steps)]))), \
+                        patch.object(shared.herdr, "subscribe", return_value=None), \
+                        patch.object(shared.herdr, "pane_info", side_effect=panes):
+                    self.assertEqual(session.observe(), code)
+                self.assertIn(expected, out.getvalue())
+
+    def test_npm_wrapper_counts_as_the_agent(self):
+        state = dict(pid=42, herdr={"pane": "p"})
+        for comm, args, expected in (("codex", "codex -s read-only", "pane"),
+                                     ("MainThread", "node /n/bin/codex resume s", "pane"),
+                                     ("node", "node /n/bin/other codex", None),
+                                     ("vim", "vim codex", None)):
+            replies = [argparse.Namespace(stdout=comm + "\n"), argparse.Namespace(stdout=args + "\n")]
+            with patch.object(shared, "AGENT_BIN", "codex"), patch.object(shared.subprocess, "run", side_effect=replies), \
+                    patch.object(shared.herdr, "check_binding", return_value="pane"):
+                self.assertEqual(shared.bound_pane("s", state), expected)
+
+    def test_stop_only_ends_the_bound_process(self):
+        state = dict(workdir=str(self.home), pid=42, terminal_id="t", herdr={"pane": "p"})
+        ns = argparse.Namespace()
+        with patch.object(shared, "STATE_DIR", self.home), patch.object(shared, "stop_process") as stop, \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            shared.save_session_state("s", state)
+            session = codex["CodexSession"](ns, "s")
+            for alive, pane in ((False, {}), (True, None)):
+                with patch.object(shared, "is_pid_alive", return_value=alive), \
+                        patch.object(shared, "bound_pane", return_value=pane), self.assertRaises(SystemExit):
+                    session.stop()
+            stop.assert_not_called()
+            with patch.object(shared, "is_pid_alive", side_effect=[True, False]), \
+                    patch.object(shared, "bound_pane", return_value={"pane_id": "p"}):
+                self.assertEqual(session.stop(), 0)
+            stop.assert_called_once_with(42)
+            self.assertIn("STATUS=STOPPED", out.getvalue())
+        self.assertEqual(self.cli("codex", "--stop", "s").returncode, 5)
+
+    def test_opencode_stop_interrupts_the_service_before_closing(self):
+        with patch.object(shared, "STATE_DIR", self.home), patch.object(shared, "stop_process") as stop, \
+                patch.object(shared, "is_pid_alive", side_effect=[True, True, False]), \
+                patch.object(shared, "bound_pane", return_value={"pane_id": "p"}), \
+                patch.object(shared.Session, "binding_error", return_value=None), \
+                patch.object(shared.subprocess, "run") as run, patch("sys.stdout", new_callable=io.StringIO), \
+                patch("sys.stderr", new_callable=io.StringIO):
+            shared.save_session_state("s", dict(workdir=str(self.home), pid=42, herdr={"pane": "p"}))
+            session = opencode["OpenCodeSession"](argparse.Namespace(), "s")
+            run.return_value = argparse.Namespace(returncode=1, stderr="offline")
+            with self.assertRaises(SystemExit):
+                session.stop()
+            stop.assert_not_called()
+            run.return_value = argparse.Namespace(returncode=0)
+            self.assertEqual(session.stop(), 0)
+            stop.assert_called_once_with(42)
+            self.assertEqual(run.call_args.args[0][-1], "/api/session/s/interrupt")
+
     def test_addressed_reply_only_clears_its_question(self):
         cls = codex["CodexSession"]
         ns = argparse.Namespace(scene=None, reply="s", timeout=2, status=None, wait=None,

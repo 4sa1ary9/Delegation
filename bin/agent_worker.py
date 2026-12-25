@@ -30,6 +30,8 @@ AGENTS = {"codex": "Codex", "claude": "Claude Code", "opencode": "OpenCode", "ag
 AGENT = AGENTS.get(AGENT_BIN)
 EXIT_NEEDS_INPUT = 20
 STATE_DIR = Path.home() / ".local" / "state" / PROG
+# Commands sent over SSH skip the interactive shell setup that adds these.
+os.environ["PATH"] = f"{os.getenv('PATH', os.defpath)}:{Path.home()}/.local/bin:{Path.home()}/.opencode/bin"
 
 
 def load_session_state(session_id: str, directory=None) -> dict:
@@ -64,16 +66,20 @@ def list_task(task, workdir, limit):
         print(f"Showing {limit} of {len(rows)} sessions. Increase --limit to see more.", file=sys.stderr)
 
 
-def save_session_state(session_id: str, data: dict) -> None:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=STATE_DIR, delete=False) as f:
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
         tmp = Path(f.name)
         try:
-            json.dump(data, f, ensure_ascii=False)
+            f.write(text)
             f.flush()
-            tmp.replace(STATE_DIR / f"{session_id}.json")
+            tmp.replace(path)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def save_session_state(session_id: str, data: dict) -> None:
+    write_atomic(STATE_DIR / f"{session_id}.json", json.dumps(data, ensure_ascii=False))
 
 
 @contextmanager
@@ -115,9 +121,11 @@ def bound_pane(session_id, state):
     pid = state["pid"]
     if pid <= 1 or "herdr" not in state:
         return None
-    proc = subprocess.run(["ps", "-p", str(pid), "-o", "tty=,comm="], capture_output=True, text=True)
-    fields = proc.stdout.strip().split(maxsplit=1)
-    if len(fields) != 2 or Path(fields[1]).name != AGENT_BIN:
+    comm, args = (subprocess.run(["ps", "-p", str(pid), "-o", field], capture_output=True, text=True).stdout.strip()
+                  for field in ("comm=", "args="))
+    # An npm install runs as `node /path/to/codex ...`.
+    script = args.split()[1:2] if Path(args.partition(" ")[0]).name == "node" else []
+    if AGENT_BIN not in [Path(name).name for name in (comm, *script)]:
         return None
     return herdr.check_binding(state, session_id)
 
@@ -149,6 +157,7 @@ def worker_parser() -> argparse.ArgumentParser:
     action.add_argument("--status", metavar="SESSION_ID", help="Inspect the last worker turn without sending input")
     action.add_argument("--wait", metavar="SESSION_ID", help="Continue waiting without resubmitting the prompt")
     action.add_argument("--watch", metavar="SESSION_ID", help="Wait for the next undelivered question, message or turn end")
+    action.add_argument("--stop", metavar="SESSION_ID", help="Exit the CLI of a running turn, --resume can continue it later")
     parser.add_argument("--question-id", help="Reply only to this pending ID and return once acknowledged")
     parser.add_argument("--scene", choices=["plan", "consult", "work", "review", "research"])
     parser.add_argument("--target", help="Task directory inside workdir, used for scene Git checks")
@@ -169,16 +178,16 @@ def parse_args(parser: argparse.ArgumentParser):
         parser.error("task ID must start with a lowercase letter or digit and use 1-64 lowercase letters, digits or hyphens")
     if ns.target is not None and (ns.list or not ns.target):
         parser.error("--target requires a nonempty directory on a new or resumed task")
-    if (ns.target or ns.task) and (ns.reply or ns.status or ns.wait or ns.watch
+    if (ns.target or ns.task) and (ns.reply or ns.status or ns.wait or ns.watch or ns.stop
                                    or ns.skills or getattr(ns, "models", False)):
         parser.error("--target and --task cannot change an existing turn or be used with skills or models")
     if ns.question_id is not None and (not ns.reply or not ns.question_id or ns.close or ns.output):
         parser.error("--question-id requires --reply without --close or --output")
-    sid = next((x for x in (ns.resume, ns.reply, ns.status, ns.wait, ns.watch) if x is not None), None)
+    sid = next((x for x in (ns.resume, ns.reply, ns.status, ns.wait, ns.watch, ns.stop) if x is not None), None)
     if sid is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", sid):
         parser.error("invalid session id")
-    if ns.wait or ns.status or ns.watch or ns.reply:
-        if ns.scene or ((ns.wait or ns.status or ns.watch) and (ns.args or ns.close)):
+    if ns.wait or ns.status or ns.watch or ns.stop or ns.reply:
+        if ns.scene or ((ns.wait or ns.status or ns.watch or ns.stop) and (ns.args or ns.close)):
             parser.error("a reply or observation cannot change the scene or relaunch a terminal")
     if not (ns.list or ns.skills or ns.status or ns.wait or ns.watch or getattr(ns, "models", False)):
         if os.getenv("DELEGATION_CHILD"):
@@ -187,7 +196,7 @@ def parse_args(parser: argparse.ArgumentParser):
                    "claude": ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"),
                    "agy": ("ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"),
                    "opencode": ("OPENCODE", "OPENCODE_SESSION_ID")}
-        if any(os.getenv(key) for key in markers[AGENT_BIN]):
+        if not ns.stop and any(os.getenv(key) for key in markers[AGENT_BIN]):
             fail("self-delegation is disabled", 5)
     return ns
 
@@ -429,13 +438,13 @@ class Session:
                discover: Callable[[], str | None] | None, timeout_message: str):
         title = f"{AGENT} · {self.state['scene'] or 'chat'} · {Path(workdir).name}"
         with tempfile.TemporaryDirectory(prefix=f"{PROG}-") as tmp:
-            runner = Path(tmp) / "run.zsh"
+            runner = Path(tmp) / "run.sh"
             pid_file = Path(tmp) / "pid"
             prompt_file = Path(tmp) / "prompt.txt"
             prompt_file.write_text(prompt, encoding="utf-8")
             suffix = f" {shlex.quote(workdir)}" if AGENT_BIN == "opencode" else ""
             # Read the prompt before publishing the pid so cleanup cannot race the shell.
-            runner.write_text(f"""#!/bin/zsh
+            runner.write_text(f"""#!/bin/bash
 export DELEGATION_CHILD=1
 export PATH="$HOME/.local/bin:$HOME/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 cd {shlex.quote(workdir)} || exit 1
@@ -630,6 +639,8 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
                 self.state["target"] = target
             if task:
                 self.state["task"] = task
+            if getattr(ns, "output", None):
+                self.state["output"] = os.path.abspath(os.path.expanduser(ns.output))
         if live:
             self.send_live(prompt, questions, previous)
         else:
@@ -640,7 +651,8 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
 
     def activity(self):
         tool = self.turn.activity
-        return f" last_tool={tool}" if tool else ""
+        quiet = max(0, int(time.time() - self.path.stat().st_mtime))
+        return (f" last_tool={tool}" if tool else "") + f" quiet={quiet}s"
 
     def reload_turn(self):
         latest = load_session_state(self.id)
@@ -672,9 +684,11 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
 
     def observe(self):
         ns = self.ns
-        watch = getattr(ns, "watch", None)
+        # A launch reports events like --watch, so each turn needs one waiting process.
+        watching = getattr(ns, "watch", None)
+        watch = watching or not (ns.status or ns.wait or getattr(ns, "reply", None))
         reply_id = self.reply_id if self.uncertain else getattr(ns, "question_id", None)
-        if ns.status or ns.wait or watch:
+        if ns.status or ns.wait or watching:
             if "herdr" in self.state:
                 print(f"HERDR_PANE_ID={self.state['herdr']['pane']}", file=sys.stderr, flush=True)
             if "cursor" not in self.state:
@@ -719,7 +733,7 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
             elif watch:
                 for event_id, (kind, body) in self.claim_events().items():
                     self.print_event(kind, event_id, body)
-                    return 0
+                    return 0 if watching or kind == "message" else EXIT_NEEDS_INPUT
             elif ns.status and self.events:
                 for event_id, (kind, body) in self.events.items():
                     self.print_event(kind, event_id, body)
@@ -746,15 +760,22 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
                 if status not in ("complete", "aborted", "error"):
                     status, message, ref = "error", f"{AGENT} closed before completing the turn", None
                 break
-            if refresh:
+            if refresh and not self.startup:
                 refresh = False
                 try:
                     if watch and not self.subscription:
                         self.subscription = herdr.subscribe(self.state)
                     pane = herdr.pane_info(self.state)
                     if status != "needs_input" and pane["agent_status"] == "blocked":
-                        print(f"STATUS=BLOCKED\nHERDR_PANE_ID={pane['pane_id']}\nSESSION_ID={self.id}")
-                        return 0
+                        # Herdr can lag behind an answered prompt, or run ahead of a question in the transcript.
+                        time.sleep(2)
+                        status, message, ref = poll()
+                        if status:
+                            continue
+                        pane = herdr.pane_info(self.state)
+                        if pane["agent_status"] == "blocked":
+                            print(f"STATUS=BLOCKED\nHERDR_PANE_ID={pane['pane_id']}\nSESSION_ID={self.id}")
+                            return 0
                 except OSError as exc:
                     print(f"{exc}. Continuing with the native transcript.", file=sys.stderr)
             if ns.status:
@@ -807,11 +828,15 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
                     self.close_if_idle(ref)
         for warning in warnings:
             print(warning, file=sys.stderr)
-        if status == "complete" and ns.output and not ns.status:
-            out = Path(ns.output).expanduser()
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(message, encoding="utf-8")
-        if status != "complete" or ns.status or watch or reply_id or warnings:
+        output = ns.output or self.state.get("output")
+        if status == "complete" and output and not ns.status:
+            out = Path(output).expanduser()
+            try:
+                write_atomic(out, message)
+                message = f"OUTPUT={out} ({len(message)} chars)"
+            except OSError as exc:
+                print(f"Could not write the reply file: {exc}", file=sys.stderr)
+        if status != "complete" or ns.status or watching or reply_id or warnings:
             print("STATUS=" + ("CHANGED" if warnings and status == "complete" else status.upper()))
         if watch or ns.status:
             events = self.claim_events(terminal=True) if watch else self.events
@@ -822,6 +847,21 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
             print(message or "")
         print(f"\nSESSION_ID={self.id}")
         return 1 if status != "complete" else 3 if warnings else 0
+
+    def interrupt(self):
+        pass
+
+    def stop(self):
+        if not self.pid or not is_pid_alive(self.pid) or not bound_pane(self.id, self.state):
+            fail(f"no running {AGENT} for this session")
+        if error := self.binding_error():
+            self.busy(error)
+        self.interrupt()
+        stop_process(self.pid)
+        if is_pid_alive(self.pid):
+            return 1
+        print(f"STATUS=STOPPED\nSESSION_ID={self.id}")
+        return 0
 
     def close_reader(self):
         pass
@@ -849,10 +889,12 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
         sid = ns.status or ns.wait or ns.watch or ns.reply
         if ns.reply:
             workdir, prompt = None, read_answer(ns)
-        elif not (ns.status or ns.wait or ns.watch):
+        elif not (ns.status or ns.wait or ns.watch or ns.stop):
             workdir, prompt, sid = read_request(parser, ns, query_sessions)
         session = None
         try:
+            if ns.stop:
+                return cls(ns, ns.stop).stop()
             if ns.status or ns.wait or ns.watch:
                 session = cls(ns, sid)
             elif sid:

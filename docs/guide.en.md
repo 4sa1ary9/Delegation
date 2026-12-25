@@ -26,7 +26,7 @@
 
 > **Choose an edition** · The `main` branch uses Herdr TUI. For Ghostty without Herdr, use the classic edition on the `ghostty` branch (0.1.0). Both editions install the same commands. Uninstall the old links before switching.
 
-- Install [Herdr TUI](https://herdr.dev/tui/), run `herdr` in a terminal and leave it running. The desktop app is optional.
+- Install [Herdr TUI](https://herdr.dev/tui/). The desktop app is optional and no window has to stay open. The worker starts Herdr in the background when needed, and `herdr` shows running sessions. The 0.2.0 tarball still needs `herdr` running first.
 - `python3 --version` reports 3.10 or later.
 - The CLI you want to use (`codex`, `claude`, `opencode` v2 or `agy`) is installed, signed in, and available on `PATH` in the Herdr shell.
 - `~/.local/bin` is on `PATH`. If not, add this line to `~/.zshrc` and open a new terminal:
@@ -94,7 +94,8 @@ Implement the agreed interface in the specified module and list the changes and 
 TASK
 ```
 
-- While waiting, stderr reports elapsed time and the latest tool about once a minute; the last line of stdout keeps `SESSION_ID=...`.
+- While waiting, stderr reports elapsed time, the latest tool and `quiet` (seconds since the native transcript last changed) about once a minute; the last line of stdout keeps `SESSION_ID=...`.
+- The launch command returns early when the worker asks a question or sends a reminder. Continue with `--watch`. `-o FILE` receives the full reply when the turn ends, even if `--watch` or `--wait` collects it, and stdout shows only the path and length.
 - The default timeout is 1800 seconds (set with `--timeout`). The process stays alive on timeout. With a session ID, continue with `--watch` or `--wait`.
 - Run `*-worker --help` for all flags; see [Docs](#docs) for per-worker model and permission options.
 
@@ -163,6 +164,7 @@ claude-worker --list "$PWD" --limit 10
 claude-worker --status "$id"
 claude-worker --wait "$id" --timeout 1800 -o result.md
 claude-worker --watch "$id"
+claude-worker --stop "$id"
 claude-worker --reply "$id" --question-id "$qid" "Use the second option"
 claude-worker --resume "$id" "$PWD" "Recheck the fixed issues under their original numbers"
 claude-worker --last "$PWD" "Add one more edge case"
@@ -170,8 +172,9 @@ claude-worker --last "$PWD" "Add one more edge case"
 
 - New tasks and replies can read `-` from stdin. The session ID is printed to stderr right after launch; while waiting, stderr reports elapsed time and the latest tool about once a minute. The last line of stdout keeps `SESSION_ID=...`.
 - `--list` shows native history. `--last` is limited to sessions managed by this worker with a matching directory. Use `--resume` when you know the ID; the working directory must match. Active sessions are not restarted or given new permissions automatically. After closing the original tab, specify new restricted flags explicitly.
-- Run `--watch` in the background following the [skill's monitoring steps](../SKILL.md#本机委派期间持续监听). Each call returns one undelivered question, reminder or turn end. After receiving a question or reminder, attach the next watcher immediately. Delivery and send records store only IDs; bodies are read from the native session. A watcher can be reattached after it exits; there is no daemon.
-- `--status` shows all pending questions and reminders, even delivered ones. `--wait` keeps waiting for the first pending question or final result. Neither they nor task launch consume watch events; deduplication uses `SESSION_ID` with `QUESTION_ID` or `MESSAGE_ID`. At turn end, pending questions are marked `EXPIRED_QUESTION_ID` for reference. Each session tracks only its latest delegation.
+- Wait in the background following the [skill's monitoring steps](../SKILL.md#本机委派期间持续监听). The launch command and each `--watch` return one undelivered question, reminder or turn end. One waiting process per turn is enough. After a question or reminder, continue with `--watch`. Delivery and send records store only IDs; bodies are read from the native session. A watcher can be reattached after it exits; there is no daemon.
+- `--status` shows all pending questions and reminders, even delivered ones. `--wait` keeps waiting for the first pending question or final result. Neither consumes watch events; deduplication uses `SESSION_ID` with `QUESTION_ID` or `MESSAGE_ID`. At turn end, pending questions are marked `EXPIRED_QUESTION_ID` for reference. Each session tracks only its latest delegation.
+- Running status includes `quiet`. Long commands and deep reasoning can also stay quiet for minutes. Antigravity API retries appear as `retry`. `--stop` verifies the pane and process, then exits that CLI. The waiting command reports an error, and `--resume` still works afterwards.
 - With `--reply --question-id`, the command waits until that answer is confirmed and keeps the watch state. Without an ID it accepts only a single pending question and keeps the previous waiting behavior. It stops on multiple forms that cannot be selected precisely, stale questions, or a process identity mismatch. If sending is unconfirmed, inspect the original tab before retrying to avoid double submission.
 - After a successful turn the worker closes its own idle CLI. The Herdr server, other tabs and native history remain available. `--resume` restores the conversation in a new tab. Existing commands with `--close` still work.
 - `--watch` and `--wait` can also finish cleanup when they collect the result. `--status` only inspects. Pending questions, timeouts, failures, an identity mismatch, later input or an explicit Claude background task in this turn leave the tab open. No cleanup service runs after all observers exit. `--skills` lists local skills.
@@ -213,16 +216,16 @@ CLI flags control permissions. In read-only scenes, Claude omits `--permission-m
 
 - **No account, cloud service or telemetry.** Workers make no network requests and do not proxy model traffic. Prompts and replies travel directly between each CLI and the provider you configured for it, under that CLI's and provider's privacy terms.
 - **Native session data is read-only.** Depending on the entry point, workers read local CLI session and config data: Codex `~/.codex/` (rollouts, `state_5.sqlite`, `config.toml`); Claude Code `~/.claude/projects/`; OpenCode `~/.local/share/opencode/opencode.db` (v2) and the local OpenCode API; Antigravity `~/.gemini/antigravity-cli/`. `--skills` reads CLI skill directories and Codex plugin config. If a Vibe Island terminal record exists (for example `~/.claude/sessions/<pid>.json`), its session ID is read to verify identity; otherwise it is skipped.
-- **State and Git snapshots.** State lives in `~/.local/state/<worker>/<SESSION_ID>.json` and `.locks/` beside it, using per-session file locks and atomic replacement. It stores run metadata, launch settings, event IDs, process/tab info and necessary Git state (HEAD, changed paths, size, mtime), not conversation bodies. Git state before and after scene runs is used for change checks.
+- **State and Git snapshots.** State lives in `~/.local/state/<worker>/<SESSION_ID>.json` and `.locks/` beside it, using per-session file locks and atomic replacement. It stores run metadata, launch settings, the `-o` path, event IDs, process/tab info and necessary Git state (HEAD, changed paths, size, mtime), not conversation bodies. Git state before and after scene runs is used for change checks.
 - **Temporary launch files.** The prompt text and launcher script are placed in the system temporary directory during startup and removed after the session is identified. The final reply is written to a file only when `-o` is given explicitly.
 - **No secrets stored.** This tool does not read or save CLI API keys or login credentials.
 
 ## Limitations
 
-- **macOS host**. Requires zsh and native macOS CLI storage paths. See the [SSH guide](../guides/remote.md) for remote hosts.
+- **macOS and Linux**. The 0.2.0 tarball is macOS only, so install from source on Linux. View sessions on a remote host with `herdr --remote <host>`. See the [SSH guide](../guides/remote.md) to call workers from another machine.
 - **Tied to local CLI formats.** New-session discovery, history listing and question parsing read each CLI's JSONL/SQLite/log formats; CLI upgrades that change those formats may require worker updates. `--list` reads native history by default. Adding `--task` queries worker state instead.
 - **Interactive sessions.** Sign-in, hooks and permissions may need attention in the Herdr pane. Check the original pane after a timeout or interruption. The CLI may still be running.
-- **Watching**. Each `--watch` returns one event or the current result. Start it again after an event and reconcile with `--status` after interruptions. Only the latest delegated turn is tracked.
+- **Watching**. The launch command and each `--watch` return one event or the current result. Start it again after an event and reconcile with `--status` after interruptions. Only the latest delegated turn is tracked.
 - **Read-only checks are not a security boundary.** Git checks compare working-directory status metadata and can be defeated by concurrent edits, other processes, or edit-then-revert; they do not cover ignored files, external states or changes outside the working directory. For Claude, OpenCode and Antigravity, read-only behavior relies mainly on task instructions and after-the-fact checks (with Claude also subject to its default mode). The lead must verify results.
 - **Question and reply handling has edges.** Only parseable question forms are handled. Multiple forms that cannot be selected precisely, stale questions, process/tab identity mismatches or unconfirmed replies stop the command; inspect the original tab and never blindly resend.
 - **Avoid overlapping parallel writes.** Multiple writers sharing a working directory can overwrite each other if their edits touch the same files. Serialize tasks when scopes conflict or depend on one another.

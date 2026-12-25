@@ -62,6 +62,7 @@ def turn_state(last: dict):
 class AgyTurn(JsonlTurn):
     def reset(self):
         self.has_input = False
+        self.retry = None
 
     def consume(self, records):
         last = None
@@ -70,6 +71,7 @@ class AgyTurn(JsonlTurn):
             if step.get("type") == "USER_INPUT":
                 self.has_input = True
             last = step
+            self.retry = step.get("error") if step.get("type") == "ERROR_MESSAGE" else None
             if step.get("tool_calls"):
                 self.activity = step["tool_calls"][-1].get("name")
             if self.has_input and turn_state(step)[0] in ("complete", "aborted"):
@@ -165,6 +167,11 @@ class AgySession(Session):
         return rows[0][2] if rows else None
 
     reader = AgyTurn
+
+    def activity(self):
+        # agy retries stalled API calls by itself. Without this the turn looks like a slow tool call.
+        retry = self.turn.retry
+        return super().activity() + (f" retry={str(retry)[:100]!r}" if retry else "")
 
     def idle(self):
         last, had_input = last_step(self.path)

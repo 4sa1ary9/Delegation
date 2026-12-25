@@ -26,7 +26,7 @@
 
 > **版本选择** · 主线 `main` 使用 Herdr TUI。不装 Herdr 时可选 `ghostty` 分支的经典版（0.1.0）。两版共用命令名，切换前先用原版卸载脚本移除链接。
 
-- 安装 [Herdr TUI](https://herdr.dev/tui/)，在一个终端里运行 `herdr` 并保持运行。无需桌面版。
+- 安装 [Herdr TUI](https://herdr.dev/tui/)。无需桌面版，也不用一直开着窗口：没有运行时 worker 会在后台启动它，想看进行中的会话再运行 `herdr`。0.2.0 压缩包仍需先运行 `herdr`。
 - 终端里的 `python3 --version` 为 3.10 或更高。
 - 要用的 CLI（`codex`、`claude`、`opencode` v2、`agy`）已安装并完成登录，在 Herdr 的 shell `PATH` 中可用。
 - `~/.local/bin` 已加入 `PATH`；还没有的话，把下面一行加入 `~/.zshrc` 后重开终端：
@@ -94,7 +94,8 @@ opencode-worker --scene work "$PWD" - <<'TASK'
 TASK
 ```
 
-- 等待期间约每分钟在 stderr 报告耗时和最近工具名；stdout 最后一行保留 `SESSION_ID=...`。
+- 等待期间约每分钟在 stderr 报告耗时、最近工具名和 `quiet`（距上次写入会话记录的秒数）；stdout 最后一行保留 `SESSION_ID=...`。
+- 受托方中途提问或发来提醒时，启动命令会先返回，用 `--watch` 接着等。`-o 文件` 在本轮结束时写入完整回复，stdout 只显示路径和字数，中途换成 `--watch` 或 `--wait` 也照样写入。
 - 默认最多等待 1800 秒（`--timeout` 可改）。超时会保留原进程，有会话 ID 时可用 `--watch` 或 `--wait` 继续。
 - 运行 `*-worker --help` 查看全部参数；各入口的模型、权限选项见[文档](#文档)。
 
@@ -163,6 +164,7 @@ claude-worker --list "$PWD" --limit 10
 claude-worker --status "$id"
 claude-worker --wait "$id" --timeout 1800 -o result.md
 claude-worker --watch "$id"
+claude-worker --stop "$id"
 claude-worker --reply "$id" --question-id "$qid" "选择第二项"
 claude-worker --resume "$id" "$PWD" "按原编号复核已修复的问题"
 claude-worker --last "$PWD" "补充一个边界情况"
@@ -170,8 +172,9 @@ claude-worker --last "$PWD" "补充一个边界情况"
 
 - 新任务和回答都可以用 `-` 从标准输入读取。启动后将 ID 立即写入 stderr，等待期间约每分钟报告耗时和最近工具名。stdout 最后一行保留 `SESSION_ID=...`。
 - `--list` 展示原生历史。`--last` 限定当前 worker 管理且目录一致的会话。明确知道 ID 时使用 `--resume`，工作目录必须匹配。活跃会话不自动重启或切换权限。关闭原标签页后可显式指定新参数。
-- 按 [Skill 中的监听步骤](../SKILL.md#本机委派期间持续监听) 在后台运行 `--watch`。每次返回一个尚未送达的问题、提醒或本轮结果。收到问题或提醒后立即再挂一个监听。同一轮的送达和发送记录只保存 ID，正文从原生会话读取。监听进程退出后可以重新接上，无常驻服务。
-- `--status` 核对全部待答问题和提醒，即使已送达也可见。`--wait` 继续等首个待答问题或最终结果。二者与启动命令都不消耗监听事件，按 `SESSION_ID` 与 `QUESTION_ID` 或 `MESSAGE_ID` 去重。结束后待答问题标为 `EXPIRED_QUESTION_ID`，仅供核对。每个会话只跟踪最近一次委派。
+- 按 [Skill 中的监听步骤](../SKILL.md#本机委派期间持续监听) 在后台等待。启动命令和 `--watch` 每次返回一个尚未送达的问题、提醒或本轮结果。每轮只需一个等待进程，收到问题或提醒后用 `--watch` 接上。同一轮的送达和发送记录只保存 ID，正文从原生会话读取。监听进程退出后可以重新接上，无常驻服务。
+- `--status` 核对全部待答问题和提醒，即使已送达也可见。`--wait` 继续等首个待答问题或最终结果。二者都不消耗监听事件，按 `SESSION_ID` 与 `QUESTION_ID` 或 `MESSAGE_ID` 去重。结束后待答问题标为 `EXPIRED_QUESTION_ID`，仅供核对。每个会话只跟踪最近一次委派。
+- 运行中的状态会带 `quiet`，长命令和深度推理也会安静几分钟。Antigravity 的 API 重试显示为 `retry`。`--stop` 核对面板和进程后结束对应的 CLI，等待中的命令随即报错退出，之后仍可 `--resume`。
 - `--reply` 带 `--question-id` 时等该问题的回复确认后返回，保留原监听。省略 ID 时只允许单个待答问题，并沿用原来的等待行为。遇到多个无法精确选择的交互表单、过期问题或原进程身份不符时停止。未确认发送先检查原标签，避免重复提交。
 - worker 确认本轮成功后自动退出对应的空闲 CLI，Herdr 服务和其他标签页继续运行。原生会话历史保留，`--resume` 会在新标签页恢复对话。旧命令中的 `--close` 仍兼容。
 - `--watch` 或 `--wait` 取回最终结果时也能完成清理。`--status` 只查询。提问、超时、失败、进程身份不符、发现新一轮输入或 Claude 本轮显式启动过后台任务时保留现场。所有监听进程都退出后，没有常驻清理服务。`--skills` 查询本机技能。
@@ -213,16 +216,16 @@ Herdr TUI 使用本机 Unix socket。能访问此 socket 的进程可以控制�
 
 - **没有账号、云端服务或遥测。** worker 自身不访问网络，也不代理模型请求；提示词和模型回复由各 CLI 直接发送给你为它配置的服务商，适用该 CLI 与服务商的隐私条款。
 - **只读原生会话数据。** 按入口读取本机 CLI 的会话与配置：Codex 的 `~/.codex/`（rollout、`state_5.sqlite`、`config.toml`），Claude Code 的 `~/.claude/projects/`，OpenCode 的 `~/.local/share/opencode/opencode.db`（v2）以及本机 OpenCode API，Antigravity 的 `~/.gemini/antigravity-cli/`。`--skills` 会读取各 CLI 的技能目录和 Codex 插件配置。若存在 Vibe Island 的终端记录（如 `~/.claude/sessions/<pid>.json`），会读取其中的会话 ID 用来核对身份；不存在时跳过。
-- **状态与 Git 快照。** 状态写在 `~/.local/state/<worker>/<SESSION_ID>.json` 及同目录 `.locks/`，采用会话级文件锁和原子替换；只保存运行元数据、启动设置、事件 ID、进程/标签信息以及必要的 Git 状态（HEAD、变更路径、大小、修改时间），不复制对话正文。场景任务会对比目标目录所在仓库的 Git 状态，省略 `--target` 时使用工作目录。
+- **状态与 Git 快照。** 状态写在 `~/.local/state/<worker>/<SESSION_ID>.json` 及同目录 `.locks/`，采用会话级文件锁和原子替换；只保存运行元数据、启动设置、`-o` 路径、事件 ID、进程/标签信息以及必要的 Git 状态（HEAD、变更路径、大小、修改时间），不复制对话正文。场景任务会对比目标目录所在仓库的 Git 状态，省略 `--target` 时使用工作目录。
 - **临时启动文件。** 启动阶段会把任务文本和启动脚本放进系统临时目录，会话识别完成后清理。只有显式传入 `-o` 才会把最终回复写入指定文件。
 - **不保存密钥。** 本工具不读取或保存各 CLI 的 API Key 与登录凭据。
 
 ## 限制
 
-- **本机支持 macOS**。依赖 zsh 和各 CLI 在 macOS 的数据目录。远程环境见 [SSH 指南](../guides/remote.md)。
+- **支持 macOS 和 Linux**。0.2.0 压缩包仅支持 macOS，Linux 请从源码安装。远程主机上的会话用 `herdr --remote <主机>` 查看。从另一台机器调用见 [SSH 指南](../guides/remote.md)。
 - **跟随 CLI 本机格式。** 新会话识别、历史列表和提问解析读取各 CLI 的 JSONL/SQLite/日志格式；CLI 升级改变格式后可能需要更新 worker。单用 `--list` 读取对应 CLI 的本机历史，加 `--task` 则查询 worker 状态。
 - **交互式会话**。登录、Hooks 或权限提示可能需要你在 Herdr 面板里处理。超时或中断后原进程仍可能运行，请先检查原面板。
-- **监听时限**。每次 `--watch` 交付一个事件或本轮结果。主助手要主动续接监听，恢复后用 `--status` 补查。每个会话只追踪最近一轮。
+- **监听时限**。启动命令和 `--watch` 每次交付一个事件或本轮结果。主助手要主动续接监听，恢复后用 `--status` 补查。每个会话只追踪最近一轮。
 - **只读与检查不是安全边界。** Git 检查只对比工作目录的状态元数据，可能被并发编辑、其他进程或先改后还原绕过，也不覆盖被忽略文件、子模块外部状态或工作目录之外的变化；对 Claude、OpenCode 和 Antigravity，只读主要靠任务说明和事后检查（Claude 另受其默认权限约束）。结果需要主助手核实。
 - **问答接管有边界。** 只识别各 CLI 中可解析的提问形式；遇到多个无法精确选择的表单、过期问题、pid/标签身份不符或回复未确认时会停止，要求回原标签页核对，不要盲目重发。
 - **并行写入需避免范围重叠。** 同一工作目录内的多个写入 worker 若改动相同文件会互相覆盖，存在冲突或先后依赖时改为串行执行。

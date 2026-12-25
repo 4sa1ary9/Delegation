@@ -7,6 +7,7 @@ import re
 import sys
 import select
 import shlex
+import shutil
 import socket
 import subprocess
 import time
@@ -58,6 +59,27 @@ def request(path, method, **params):
         return response["result"]
 
 
+def start_server(path):
+    """Run Herdr without a window. `herdr` can attach to this server later."""
+    binary = shutil.which("herdr")
+    if not binary or os.getenv("HERDR_SOCKET_PATH"):
+        return False
+    # Panes inherit this environment. Drop the caller's agent markers, the pane shell loads the rest.
+    keep = ("HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "TMPDIR", "SSH_AUTH_SOCK",
+            "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR")
+    env = {key: value for key, value in os.environ.items() if key in keep or key.startswith("LC_")}
+    subprocess.Popen([binary, "server"], env=env, cwd=Path.home(), start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(50):
+        time.sleep(.2)
+        try:
+            request(path, "pane.list")
+            return True
+        except NotSent:
+            pass
+    return False
+
+
 def launch(workdir, runner, title):
     path = endpoint()
     root = project_root(workdir)
@@ -66,7 +88,12 @@ def launch(workdir, runner, title):
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        panes = request(path, "pane.list")["panes"]
+        try:
+            panes = request(path, "pane.list")["panes"]
+        except NotSent:
+            if not start_server(path):
+                raise
+            panes = request(path, "pane.list")["panes"]
         workspace = next((p["workspace_id"] for p in panes
                           if p.get("cwd") and project_root(p["cwd"]) == root), None)
         if workspace:
@@ -78,7 +105,7 @@ def launch(workdir, runner, title):
     address = {"socket": path, "pane": pane["pane_id"]}
     # exec keeps the shell PID and closes only this pane when its CLI exits.
     request(path, "pane.send_input", pane_id=address["pane"],
-            text="exec /bin/zsh " + shlex.quote(str(runner)), keys=["enter"])
+            text="exec /bin/bash " + shlex.quote(str(runner)), keys=["enter"])
     return pane["terminal_id"], address
 
 
