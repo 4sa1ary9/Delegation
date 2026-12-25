@@ -59,4 +59,4 @@ tar -xzkf "$HOME/Downloads/delegation-0.3.0.tar.gz" -C "$base" &&
 > [!WARNING]
 > 信頼できるプロジェクトでのみ実行してください。既定の作業モードでは Claude Code と Antigravity が権限確認を省略し、OpenCode が操作を自動承認します。[権限の詳細](docs/guide.ja.md#権限とプライバシー)をご確認ください。
 
-[使い方](docs/guide.ja.md) · [セッションの再開](docs/guide.ja.md#続行と引き継ぎ) · [アンインストール](docs/guide.ja.md#アンインストール) · [変更履歴](CHANGELOG.md)
+[使い方](docs/guide.ja.md) · [セッションの再開](docs/guide.ja.md#続行と引き継ぎ) · [アンインストール](docs/guide.ja.md#アンインストール) · [変更履歴](CHANGELOG.md) · [MIT ライセンス](LICENSE)

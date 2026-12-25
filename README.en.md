@@ -59,4 +59,4 @@ Run this from a project directory to have Codex review your uncommitted changes.
 > [!WARNING]
 > Use trusted projects only. In the default work mode, Claude Code and Antigravity skip permission prompts and OpenCode auto-approves operations. See [permissions](docs/guide.en.md#permissions--privacy).
 
-[User guide](docs/guide.en.md) · [Resume a session](docs/guide.en.md#continue--take-over) · [Uninstall](docs/guide.en.md#uninstall) · [Changelog](CHANGELOG.md)
+[User guide](docs/guide.en.md) · [Resume a session](docs/guide.en.md#continue--take-over) · [Uninstall](docs/guide.en.md#uninstall) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)

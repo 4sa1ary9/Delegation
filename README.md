@@ -61,4 +61,4 @@ tar -xzkf "$HOME/Downloads/delegation-0.3.0.tar.gz" -C "$base" &&
 > [!WARNING]
 > 只在可信项目里派发任务。默认工作模式下，Claude Code 和 Antigravity 会跳过权限确认，OpenCode 会自动批准操作。详见[权限说明](docs/guide.md#权限与隐私)。
 
-[使用指南](docs/guide.md) · [会话续接](docs/guide.md#续接与接管) · [卸载](docs/guide.md#卸载) · [版本记录](CHANGELOG.md)
+[使用指南](docs/guide.md) · [会话续接](docs/guide.md#续接与接管) · [卸载](docs/guide.md#卸载) · [版本记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
