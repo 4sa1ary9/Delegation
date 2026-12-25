@@ -21,15 +21,15 @@
 
 | 配布形態 | 必要条件 | 入手方法 |
 | :-- | :-- | :-- |
-| **Release の tar.gz** | macOS、Herdr TUI、Python 3.10+、Git | [Releases](https://github.com/4sa1ary9/Delegation/releases) |
+| **Release の tar.gz** | macOS または Linux、Herdr TUI、Python 3.10+、Git | [Releases](https://github.com/4sa1ary9/Delegation/releases) |
 | **Git クローン** | 同上 | `git clone https://github.com/4sa1ary9/Delegation.git` |
 
 > **エディションの選択** · `main` は Herdr TUI を使用します。Herdr を使わず Ghostty で起動する場合は `ghostty` ブランチのクラシック版（0.1.0）を選択してください。コマンド名は共通のため、切り替える前に旧版のリンクをアンインストールしてください。
 
-- [Herdr TUI](https://herdr.dev/tui/) をインストールします。デスクトップ版は不要で、ウィンドウを開いたままにする必要もありません。動いていなければ worker がバックグラウンドで起動し、実行中のセッションは `herdr` で確認できます。0.2.0 の tar.gz では先に `herdr` の起動が必要です。
+- [Herdr TUI](https://herdr.dev/tui/) をインストールします。デスクトップ版は不要で、ウィンドウを開いたままにする必要もありません。動いていなければ worker がバックグラウンドで起動し、実行中のセッションは `herdr` で確認できます。
 - `python3 --version` が 3.10 以上。
 - 使う CLI（`codex`、`claude`、`opencode` v2、`agy`）がインストール・ログイン済みで、Herdr のシェルの `PATH` から実行できる。
-- `~/.local/bin` が `PATH` に含まれている。含まれていない場合は、次の行を `~/.zshrc` に追加してターミナルを開き直します：
+- `~/.local/bin` が `PATH` に含まれている。含まれていない場合は、次の行を `~/.zshrc`（bash では `~/.bashrc`）に追加してターミナルを開き直します：
 
   ```bash
   export PATH="$HOME/.local/bin:$PATH"
@@ -222,7 +222,7 @@ Herdr TUI はローカルの Unix ソケットを使用します。端末を操�
 
 ## 制限
 
-- **macOS と Linux に対応**。0.2.0 の tar.gz は macOS 専用のため、Linux ではソースからインストールしてください。リモートホストのセッションは `herdr --remote <ホスト>` で確認できます。別のマシンから呼び出す方法は [SSH ガイド](../guides/remote.md) を参照してください。
+- **macOS と Linux に対応**。Linux では Ubuntu 24.04 で Codex、OpenCode、Antigravity を動作確認済みです。Claude Code は未確認です。リモートホストのセッションは `herdr --remote <ホスト>` で確認できます。別のマシンから呼び出す方法は [SSH ガイド](../guides/remote.md) を参照してください。
 - **CLI のローカル形式に追従。** 新規セッションの識別、履歴一覧、質問解析は各 CLI の JSONL/SQLite/ログ形式を読みます。CLI の更新で形式が変わると worker の更新が必要になる場合があります。`--list` は既定で CLI の履歴を読み、`--task` を付けると worker の状態を参照します。
 - **対話型セッション**。ログイン、フック、権限の確認は Herdr のペインで操作する場合があります。タイムアウトや中断の後も CLI が動作している可能性があるため、元のペインを確認してください。
 - **監視**。起動コマンドと `--watch` は一度に一件のイベントまたは結果を返します。イベントの後は再実行し、中断後は `--status` で確認します。対象は直近の依頼だけです。
@@ -232,11 +232,11 @@ Herdr TUI はローカルの Unix ソケットを使用します。端末を操�
 
 ## パッケージとリリース
 
-リリース対象のコミットで以下を実行します。コミット済みのファイルだけが `dist/delegation-0.2.0.tar.gz` に含まれます。
+リリース対象のコミットで以下を実行します。コミット済みのファイルだけが `dist/delegation-0.3.0.tar.gz` に含まれます。
 
 ```bash
 python3 -B -m unittest discover -s tests
-./scripts/package.sh 0.2.0 HEAD
+./scripts/package.sh 0.3.0 HEAD
 ```
 
 各ブランチで個別にタグを付けます。`main` の Herdr 版は `v0.2.0` から開始し、`ghostty` のクラシック版は `v0.1.0` を維持します。タグをプッシュすると [リリースワークフロー](../.github/workflows/release.yml) が macOS で展開したパッケージをテストし、下書きを作成します。公開前にバージョン、タイトル、添付ファイルを確認してください。

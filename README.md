@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/4sa1ary9/Delegation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-111111?style=flat-square&logo=linux&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
 
@@ -38,13 +39,13 @@ https://raw.githubusercontent.com/4sa1ary9/Delegation/main/INSTALL.md
 
 ### 手动安装
 
-需要 macOS、Python 3.10+ 和 Git。确认[运行条件](docs/guide.md#下载与安装)后，将 [delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) 保存到“下载”文件夹，再在终端运行下面的命令。
+需要 macOS 或 Linux、Python 3.10+ 和 Git。确认[运行条件](docs/guide.md#下载与安装)后，将 [delegation-0.3.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.3.0/delegation-0.3.0.tar.gz) 保存到“下载”文件夹，再在终端运行下面的命令。
 
 ```bash
 base="$HOME/.local/share/delegation"
 mkdir -p "$base" &&
-tar -xzkf "$HOME/Downloads/delegation-0.2.0.tar.gz" -C "$base" &&
-"$base/delegation-0.2.0/scripts/install.sh" --with-skill-links
+tar -xzkf "$HOME/Downloads/delegation-0.3.0.tar.gz" -C "$base" &&
+"$base/delegation-0.3.0/scripts/install.sh" --with-skill-links
 ```
 
 安装后会多一个 Skill 和四个命令。只需登录你要用的 Agent。已有旧版请看[升级说明](docs/guide.md#升级)。

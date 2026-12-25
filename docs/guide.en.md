@@ -21,15 +21,15 @@
 
 | Distribution | Requirements | Get it |
 | :-- | :-- | :-- |
-| **Release tarball** | macOS, Herdr TUI, Python 3.10+, Git | [Releases](https://github.com/4sa1ary9/Delegation/releases) |
+| **Release tarball** | macOS or Linux, Herdr TUI, Python 3.10+, Git | [Releases](https://github.com/4sa1ary9/Delegation/releases) |
 | **Git clone** | Same as above | `git clone https://github.com/4sa1ary9/Delegation.git` |
 
 > **Choose an edition** · The `main` branch uses Herdr TUI. For Ghostty without Herdr, use the classic edition on the `ghostty` branch (0.1.0). Both editions install the same commands. Uninstall the old links before switching.
 
-- Install [Herdr TUI](https://herdr.dev/tui/). The desktop app is optional and no window has to stay open. The worker starts Herdr in the background when needed, and `herdr` shows running sessions. The 0.2.0 tarball still needs `herdr` running first.
+- Install [Herdr TUI](https://herdr.dev/tui/). The desktop app is optional and no window has to stay open. The worker starts Herdr in the background when needed, and `herdr` shows running sessions.
 - `python3 --version` reports 3.10 or later.
 - The CLI you want to use (`codex`, `claude`, `opencode` v2 or `agy`) is installed, signed in, and available on `PATH` in the Herdr shell.
-- `~/.local/bin` is on `PATH`. If not, add this line to `~/.zshrc` and open a new terminal:
+- `~/.local/bin` is on `PATH`. If not, add this line to `~/.zshrc` (`~/.bashrc` for bash) and open a new terminal:
 
   ```bash
   export PATH="$HOME/.local/bin:$PATH"
@@ -222,7 +222,7 @@ CLI flags control permissions. In read-only scenes, Claude omits `--permission-m
 
 ## Limitations
 
-- **macOS and Linux**. The 0.2.0 tarball is macOS only, so install from source on Linux. View sessions on a remote host with `herdr --remote <host>`. See the [SSH guide](../guides/remote.md) to call workers from another machine.
+- **macOS and Linux**. On Linux, Codex, OpenCode and Antigravity were tested on Ubuntu 24.04. Claude Code has not been tested there yet. View sessions on a remote host with `herdr --remote <host>`. See the [SSH guide](../guides/remote.md) to call workers from another machine.
 - **Tied to local CLI formats.** New-session discovery, history listing and question parsing read each CLI's JSONL/SQLite/log formats; CLI upgrades that change those formats may require worker updates. `--list` reads native history by default. Adding `--task` queries worker state instead.
 - **Interactive sessions.** Sign-in, hooks and permissions may need attention in the Herdr pane. Check the original pane after a timeout or interruption. The CLI may still be running.
 - **Watching**. The launch command and each `--watch` return one event or the current result. Start it again after an event and reconcile with `--status` after interruptions. Only the latest delegated turn is tracked.
@@ -232,11 +232,11 @@ CLI flags control permissions. In read-only scenes, Claude omits `--permission-m
 
 ## Packaging & releases
 
-Run these commands on the release commit. Only committed files are packaged in `dist/delegation-0.2.0.tar.gz`.
+Run these commands on the release commit. Only committed files are packaged in `dist/delegation-0.3.0.tar.gz`.
 
 ```bash
 python3 -B -m unittest discover -s tests
-./scripts/package.sh 0.2.0 HEAD
+./scripts/package.sh 0.3.0 HEAD
 ```
 
 Tag each edition on its own branch. Herdr starts at `v0.2.0` on `main`. The classic edition stays at `v0.1.0` on `ghostty` and has its own release cycle. On a tag push, the [release workflow](../.github/workflows/release.yml) tests the extracted package on macOS and creates a draft. Check the edition, title and asset before publishing.

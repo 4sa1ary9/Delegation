@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
 
-## 未发布
+## 0.3.0 · 后台运行与 Linux
 
 - 四个本机 worker 在确认本轮成功且原进程空闲后自动退出该 CLI。保留 Herdr 服务和原生历史，之后可用 `--resume` 续接。旧命令中的 `--close` 仍可用。
 - 本机四个 worker 支持 `--target`，可在保留原工作区的同时检查子项目所在的 Git 仓库。`work` 首轮提示已有变更数。

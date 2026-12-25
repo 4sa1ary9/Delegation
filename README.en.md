@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/4sa1ary9/Delegation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-111111?style=flat-square&logo=linux&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
 
@@ -26,23 +27,23 @@ After Claude Code implements a feature, you can ask it for a second opinion from
 
 ### Ask your AI to install it
 
-Copy this into an assistant that can run commands on your Mac.
+Copy this into an assistant that can run commands on your computer.
 
 ```text
-Please follow this guide to install Delegation on my Mac.
+Please follow this guide to install Delegation on my computer.
 https://raw.githubusercontent.com/4sa1ary9/Delegation/main/INSTALL.md
 Use the GitHub Release if available. Verify the skill and all four commands, then tell me which agents are ready to use.
 ```
 
 ### Install manually
 
-You’ll need macOS, Python 3.10+ and Git. Check the [runtime requirements](docs/guide.en.md#download--install), download [delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) to your Downloads folder and run these commands in Terminal.
+You’ll need macOS or Linux, Python 3.10+ and Git. Check the [runtime requirements](docs/guide.en.md#download--install), download [delegation-0.3.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.3.0/delegation-0.3.0.tar.gz) to your Downloads folder and run these commands in Terminal.
 
 ```bash
 base="$HOME/.local/share/delegation"
 mkdir -p "$base" &&
-tar -xzkf "$HOME/Downloads/delegation-0.2.0.tar.gz" -C "$base" &&
-"$base/delegation-0.2.0/scripts/install.sh" --with-skill-links
+tar -xzkf "$HOME/Downloads/delegation-0.3.0.tar.gz" -C "$base" &&
+"$base/delegation-0.3.0/scripts/install.sh" --with-skill-links
 ```
 
 The package installs one skill and four commands. Sign in to the agents you plan to use. Already installed? See [Upgrading](docs/guide.en.md#upgrade).

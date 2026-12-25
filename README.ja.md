@@ -9,6 +9,7 @@
 <p align="center">
   <a href="https://github.com/4sa1ary9/Delegation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-111111?style=flat-square&logo=linux&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
 
@@ -26,7 +27,7 @@ Claude Code で機能を実装したら、そのまま Codex にレビューを�
 
 ### AI に依頼する
 
-Mac 上でコマンドを実行できる AI に、次の文章をコピーして渡してください。
+コマンドを実行できる AI に、次の文章をコピーして渡してください。
 
 ```text
 Delegation をインストールしてください。まずリポジトリのインストール手順を読んでください。
@@ -36,13 +37,13 @@ GitHub Release を優先してください。インストール後に Skill と 
 
 ### 手動でインストールする
 
-macOS、Python 3.10 以上、Git が必要です。[動作条件](docs/guide.ja.md#ダウンロードとインストール)を確認し、[delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) を「ダウンロード」フォルダに保存してから、ターミナルで次のコマンドを実行してください。
+macOS または Linux、Python 3.10 以上、Git が必要です。[動作条件](docs/guide.ja.md#ダウンロードとインストール)を確認し、[delegation-0.3.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.3.0/delegation-0.3.0.tar.gz) を「ダウンロード」フォルダに保存してから、ターミナルで次のコマンドを実行してください。
 
 ```bash
 base="$HOME/.local/share/delegation"
 mkdir -p "$base" &&
-tar -xzkf "$HOME/Downloads/delegation-0.2.0.tar.gz" -C "$base" &&
-"$base/delegation-0.2.0/scripts/install.sh" --with-skill-links
+tar -xzkf "$HOME/Downloads/delegation-0.3.0.tar.gz" -C "$base" &&
+"$base/delegation-0.3.0/scripts/install.sh" --with-skill-links
 ```
 
 パッケージには Skill と 4 つのコマンドが含まれます。使う Agent にだけログインしてください。旧版をお使いの方は[アップグレード手順](docs/guide.ja.md#アップグレード)をご覧ください。

@@ -21,15 +21,15 @@
 
 | 方式 | 要求 | 获取 |
 | :-- | :-- | :-- |
-| **Release 压缩包** | macOS、Herdr TUI、Python 3.10+、Git | [Releases](https://github.com/4sa1ary9/Delegation/releases) |
+| **Release 压缩包** | macOS 或 Linux、Herdr TUI、Python 3.10+、Git | [Releases](https://github.com/4sa1ary9/Delegation/releases) |
 | **Git 克隆** | 同上 | `git clone https://github.com/4sa1ary9/Delegation.git` |
 
 > **版本选择** · 主线 `main` 使用 Herdr TUI。不装 Herdr 时可选 `ghostty` 分支的经典版（0.1.0）。两版共用命令名，切换前先用原版卸载脚本移除链接。
 
-- 安装 [Herdr TUI](https://herdr.dev/tui/)。无需桌面版，也不用一直开着窗口：没有运行时 worker 会在后台启动它，想看进行中的会话再运行 `herdr`。0.2.0 压缩包仍需先运行 `herdr`。
+- 安装 [Herdr TUI](https://herdr.dev/tui/)。无需桌面版，也不用一直开着窗口：没有运行时 worker 会在后台启动它，想看进行中的会话再运行 `herdr`。
 - 终端里的 `python3 --version` 为 3.10 或更高。
 - 要用的 CLI（`codex`、`claude`、`opencode` v2、`agy`）已安装并完成登录，在 Herdr 的 shell `PATH` 中可用。
-- `~/.local/bin` 已加入 `PATH`；还没有的话，把下面一行加入 `~/.zshrc` 后重开终端：
+- `~/.local/bin` 已加入 `PATH`；还没有的话，把下面一行加入 `~/.zshrc`（bash 用 `~/.bashrc`）后重开终端：
 
   ```bash
   export PATH="$HOME/.local/bin:$PATH"
@@ -222,7 +222,7 @@ Herdr TUI 使用本机 Unix socket。能访问此 socket 的进程可以控制�
 
 ## 限制
 
-- **支持 macOS 和 Linux**。0.2.0 压缩包仅支持 macOS，Linux 请从源码安装。远程主机上的会话用 `herdr --remote <主机>` 查看。从另一台机器调用见 [SSH 指南](../guides/remote.md)。
+- **支持 macOS 和 Linux**。Linux 在 Ubuntu 24.04 上实测过 Codex、OpenCode 和 Antigravity，尚未实测 Claude Code。远程主机上的会话用 `herdr --remote <主机>` 查看。从另一台机器调用见 [SSH 指南](../guides/remote.md)。
 - **跟随 CLI 本机格式。** 新会话识别、历史列表和提问解析读取各 CLI 的 JSONL/SQLite/日志格式；CLI 升级改变格式后可能需要更新 worker。单用 `--list` 读取对应 CLI 的本机历史，加 `--task` 则查询 worker 状态。
 - **交互式会话**。登录、Hooks 或权限提示可能需要你在 Herdr 面板里处理。超时或中断后原进程仍可能运行，请先检查原面板。
 - **监听时限**。启动命令和 `--watch` 每次交付一个事件或本轮结果。主助手要主动续接监听，恢复后用 `--status` 补查。每个会话只追踪最近一轮。
@@ -232,11 +232,11 @@ Herdr TUI 使用本机 Unix socket。能访问此 socket 的进程可以控制�
 
 ## 打包与发版
 
-在准备发版的 Git 提交上运行以下命令。打包脚本只包含已提交的文件，输出到 `dist/delegation-0.2.0.tar.gz`。
+在准备发版的 Git 提交上运行以下命令。打包脚本只包含已提交的文件，输出到 `dist/delegation-0.3.0.tar.gz`。
 
 ```bash
 python3 -B -m unittest discover -s tests
-./scripts/package.sh 0.2.0 HEAD
+./scripts/package.sh 0.3.0 HEAD
 ```
 
 从对应分支打版本标签。`main` 的 Herdr 版从 `v0.2.0` 开始，`ghostty` 的经典版保留 `v0.1.0`，无需随主线重复发版。推送标签后，[发布工作流](../.github/workflows/release.yml) 会在 macOS 上打包、解压并运行测试。通过后生成 GitHub Release 草稿，发布前核对版本、标题和附件。

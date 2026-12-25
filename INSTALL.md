@@ -1,20 +1,20 @@
 # 用 Agent 安装 Delegation
 
-在当前用户的 Mac 上安装 Herdr 版 Delegation，注册 Skill 和四个 Worker。请用用户的语言汇报结果。项目叫 Delegation，GitHub 仓库名是 [4sa1ary9/Delegation](https://github.com/4sa1ary9/Delegation)。
+在当前用户的电脑上安装 Herdr 版 Delegation，注册 Skill 和四个 Worker。请用用户的语言汇报结果。项目叫 Delegation，GitHub 仓库名是 [4sa1ary9/Delegation](https://github.com/4sa1ary9/Delegation)。
 
 ## 1. 先看本机已有的环境
 
-- 确认系统是 macOS，能运行 `python3 --version`（3.10 或以上）、`git --version` 和 `herdr --version`。缺少依赖时列出对应的安装方法，先完成可独立执行的步骤。[Herdr TUI 安装说明](https://herdr.dev/tui/)
+- 确认系统是 macOS 或 Linux，能运行 `python3 --version`（3.10 或以上）、`git --version` 和 `herdr --version`。缺少依赖时列出对应的安装方法，先完成可独立执行的步骤。[Herdr TUI 安装说明](https://herdr.dev/tui/)
 - 检查 `codex`、`claude`、`opencode`（v2）、`agy` 哪些已安装。只检查可用性，缺少哪些就列出哪些。用户自行决定要安装和登录的 CLI。
 - 查看 `~/.skills/delegation` 和现有的 `~/.local/bin/*-worker` 指向哪里。已有完整安装时直接验收。遇到同名文件、个人副本或其他版本，保留原状并说明冲突。用户要升级时按[升级说明](docs/guide.md#升级)操作。
 - 只使用用户目录。保留全局提示词、CLI 配置、权限和目录信任设置。
 
 ## 2. 安装
 
-确认目标解压目录还不存在，避免覆盖已有文件。从 [GitHub Releases](https://github.com/4sa1ary9/Delegation/releases) 选择最新的稳定版（v0.2.0 或更新）。下载 Assets 中的 `delegation-<版本>.tar.gz`。下面以 `v0.2.0` 为例，下载前核对标签和附件名称。解压目录是程序的安装位置，需要长期保留。
+确认目标解压目录还不存在，避免覆盖已有文件。从 [GitHub Releases](https://github.com/4sa1ary9/Delegation/releases) 选择最新的稳定版（v0.3.0 或更新）。下载 Assets 中的 `delegation-<版本>.tar.gz`。下面以 `v0.3.0` 为例，下载前核对标签和附件名称。解压目录是程序的安装位置，需要长期保留。
 
 ```bash
-version=0.2.0
+version=0.3.0
 base="$HOME/.local/share/delegation"
 archive="delegation-$version.tar.gz"
 mkdir -p "$base" &&
@@ -48,6 +48,6 @@ done
 herdr status server
 ```
 
-区分安装结果和运行状态。若 Herdr 尚未运行，提示用户在终端执行 `herdr` 并保持运行。最后告诉用户安装版本或提交、程序目录、检测到的 CLI 和还需本人完成的步骤。区分已安装和已登录。未实际调用的 Agent 不要声称已验证可派发。
+区分安装结果和运行状态。Herdr 尚未运行属于正常情况，首次派发时会在后台自动启动。最后告诉用户安装版本或提交、程序目录、检测到的 CLI 和还需本人完成的步骤。区分已安装和已登录。未实际调用的 Agent 不要声称已验证可派发。
 
 卸载时运行 `~/.skills/delegation/scripts/uninstall.sh`。脚本只移除这份安装创建的链接，保留源码和会话记录。
