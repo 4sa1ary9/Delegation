@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
+  <a href="https://github.com/4sa1ary9/Delegation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
@@ -20,7 +20,7 @@ Claude Code で機能を実装したら、そのまま Codex にレビューを�
 
 > 今回の変更を Codex にレビューしてもらって。タスクをキャンセルしてプロジェクトを開き直したときに、続きから再開できるか確認してほしい。
 
-**Delegation** が Codex の対話セッションを開き、質問とレビュー結果を Claude Code に返します。元のセッションで Codex と直接やり取りすることもできます。OpenCode と Antigravity にも対応しています。
+**Delegation** が Codex の対話セッションを開き、質問とレビュー結果を Claude Code に返します。実行中は直接やり取りできます。正常終了後にアイドル状態のタブは自動で閉じ、後から元の会話を再開できます。OpenCode と Antigravity にも対応しています。
 
 ## インストール
 
@@ -30,13 +30,13 @@ Mac 上でコマンドを実行できる AI に、次の文章をコピーして
 
 ```text
 Delegation をインストールしてください。まずリポジトリのインストール手順を読んでください。
-https://raw.githubusercontent.com/4sa1ary9/Deleggation/main/INSTALL.md
+https://raw.githubusercontent.com/4sa1ary9/Delegation/main/INSTALL.md
 GitHub Release を優先してください。インストール後に Skill と 4 つのコマンドを確認し、使える Agent を教えてください。
 ```
 
 ### 手動でインストールする
 
-macOS、Python 3.10 以上、Git が必要です。[動作条件](docs/guide.ja.md#ダウンロードとインストール)を確認し、[delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Deleggation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) を「ダウンロード」フォルダに保存してから、ターミナルで次のコマンドを実行してください。
+macOS、Python 3.10 以上、Git が必要です。[動作条件](docs/guide.ja.md#ダウンロードとインストール)を確認し、[delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) を「ダウンロード」フォルダに保存してから、ターミナルで次のコマンドを実行してください。
 
 ```bash
 base="$HOME/.local/share/delegation"

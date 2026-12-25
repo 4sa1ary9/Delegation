@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 
 from agent_worker import (
-    JsonlTurn, Session, WAITING, fail, json_record, recent_sessions, reverse_records, skill_entries, worker_parser,
+    JsonlTurn, Session, WAITING, api_error, fail, json_record, recent_sessions, reverse_records, skill_entries, worker_parser,
 )
 
 CLAUDE_HOME = Path.home() / ".claude"
@@ -75,6 +75,7 @@ def skills() -> list[str]:
 class ClaudeTurn(JsonlTurn):
     def reset(self):
         self.has_input = False
+        self.keep_open = False
         self.text = ""
         self.assistant = None
 
@@ -87,6 +88,7 @@ class ClaudeTurn(JsonlTurn):
                 self.has_input = True
             msg = obj.get("message") or {}
             if kind == "user" and self.assistant and self.assistant[0] in END_REASONS and not obj.get("isMeta"):
+                self.keep_open = True
                 return "complete", self.text, None
             if kind == "assistant":
                 texts = []
@@ -95,6 +97,8 @@ class ClaudeTurn(JsonlTurn):
                         continue
                     if part.get("type") == "tool_use":
                         self.activity = part.get("name")
+                        if isinstance(part.get("input"), dict) and part["input"].get("run_in_background"):
+                            self.keep_open = True
                     if part.get("type") == "text" and part.get("text"):
                         texts.append(part["text"])
                     elif part.get("type") == "tool_use" and part.get("name") == "AskUserQuestion" and part.get("id"):
@@ -106,7 +110,7 @@ class ClaudeTurn(JsonlTurn):
                 if msg.get("stop_reason") == "max_tokens":
                     return "error", "[max_tokens] " + self.text, None
                 if obj.get("isApiErrorMessage"):
-                    return "error", self.text or "[Claude API error]", None
+                    return api_error(self.text if texts else "[Claude API error]")
             elif kind == "user" and isinstance(msg.get("content"), list):
                 for part in msg["content"]:
                     if isinstance(part, dict) and part.get("type") == "tool_result":
@@ -150,8 +154,13 @@ class ClaudeSession(Session):
     def idle(self):
         return session_is_idle(self.path)
 
+    def still_our_turn(self, ref):
+        return not self.turn.keep_open and super().still_our_turn(ref)
+
     def start(self, prompt, settings):
-        command = ["claude", "--permission-mode", settings["permission_mode"]]
+        command = ["claude"]
+        if settings["permission_mode"]:
+            command.extend(["--permission-mode", settings["permission_mode"]])
         if settings["model"]:
             command.extend(["--model", settings["model"]])
         if self.id:
@@ -174,7 +183,7 @@ def main() -> int:
     parser.add_argument(
         "--permission-mode",
         choices=["bypassPermissions", "auto", "acceptEdits", "dontAsk", "plan", "manual"],
-        help="Claude Code permission mode (default: bypassPermissions)",
+        help="Claude Code permission mode (default: bypassPermissions; omitted for new read-only scenes)",
     )
     return ClaudeSession.run(parser, query_sessions, skills)
 

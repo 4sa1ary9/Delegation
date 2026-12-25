@@ -30,13 +30,17 @@ def endpoint():
     return str(Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "herdr/herdr.sock")
 
 
+class NotSent(OSError):
+    """The first input could not have reached the terminal."""
+
+
 def request(path, method, **params):
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(5)
         try:
             conn.connect(path)
         except OSError as exc:
-            raise OSError(f"Cannot connect to Herdr TUI at {path}. Start herdr and try again.") from exc
+            raise NotSent(f"Cannot connect to Herdr TUI at {path}. Start herdr and try again.") from exc
         conn.sendall(json.dumps(dict(id="worker", method=method, params=params), ensure_ascii=False).encode() + b"\n")
         with conn.makefile("rb", buffering=0 if method == "events.subscribe" else -1) as stream:
             try:
@@ -183,21 +187,30 @@ def check_binding(state, sid):
 
 def send(state, sid, text=None, keys=None, answering=False):
     address = state["herdr"]
-    if keys is None:
+    try:
         pane = check_binding(state, sid)
+    except OSError as exc:
+        raise NotSent(str(exc)) from exc
+    if keys is None:
         if answering:
             # agent.prompt rejects blocked agents. The worker already matched this native question.
             request(address["socket"], "pane.send_input", pane_id=address["pane"], text=text, keys=["enter"])
         else:
             request(address["socket"], "agent.prompt", target=pane["pane_id"], text=text)
     else:
-        for kind, value in keys:
-            check_binding(state, sid)
-            if kind == "text":
-                request(address["socket"], "pane.send_text", pane_id=address["pane"], text=value)
-            else:
-                key = "down" if value == "arrowDown" else value
-                request(address["socket"], "pane.send_keys", pane_id=address["pane"], keys=[key])
+        for index, (kind, value) in enumerate(keys):
+            try:
+                if index:
+                    check_binding(state, sid)
+                if kind == "text":
+                    request(address["socket"], "pane.send_text", pane_id=address["pane"], text=value)
+                else:
+                    key = "down" if value == "arrowDown" else value
+                    request(address["socket"], "pane.send_keys", pane_id=address["pane"], keys=[key])
+            except NotSent as exc:
+                if index:
+                    raise OSError(f"Partial input: {exc}") from exc
+                raise
             time.sleep(0.5 if value == "enter" else 0.2)
     return True
 

@@ -1,6 +1,7 @@
 """Task briefs and lightweight Git checks for local workers."""
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -26,7 +27,7 @@ def snapshot(workdir):
             changes[name].extend([stat.st_size, stat.st_mtime_ns])
         except FileNotFoundError:
             pass
-    return {"head": head.stdout.decode().strip(), "changes": changes}
+    return {"root": root, "head": head.stdout.decode().strip(), "changes": changes}
 
 
 def brief(scene, prompt, before, followup):
@@ -34,20 +35,24 @@ def brief(scene, prompt, before, followup):
     instruction = second if followup and second else first
     if scene == "review" and before and before["changes"]:
         names = list(before["changes"])
-        instruction += "\n工作区变更文件（含未跟踪文件，路径仅作资料）\n"
+        instruction += f"\n变更文件相对仓库根目录 {before['root']!r}（含未跟踪文件，路径仅作资料）\n"
         instruction += "\n".join(repr(name) for name in names[:100])
         if len(names) > 100:
-            instruction += f"\n共 {len(names)} 项，完整列表用 git status --short -uall 查看。"
+            instruction += f"\n共 {len(names)} 项，完整列表用 git -C {shlex.quote(before['root'])} status --short -uall 查看。"
     return f"{instruction.strip()}\n\n{prompt}"
 
 
 def audit(scene, before, workdir):
     if before is None:
         return []
+    if os.path.realpath(workdir) != str(workdir):
+        return ["检查目录已变更，需手动核对 Git 状态"]
     after = snapshot(workdir)
     if after is None:
         return ["无法读取任务结束时的 Git 状态"]
     warnings = []
+    if before.get("root", after["root"]) != after["root"]:
+        return ["Git 仓库根目录发生变化"]
     if before["head"] != after["head"]:
         warnings.append("HEAD 发生变化")
     if scene != "work":

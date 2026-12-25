@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
+  <a href="https://github.com/4sa1ary9/Delegation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
@@ -20,7 +20,7 @@ After Claude Code implements a feature, you can ask it for a second opinion from
 
 > Ask Codex to review this change. If I cancel a task and reopen the project, can I pick up where I left off?
 
-**Delegation** opens an interactive Codex session and brings questions and review results back to Claude Code. You can take over the original session at any time. OpenCode and Antigravity are supported too.
+**Delegation** opens an interactive Codex session and brings questions and review results back to Claude Code. You can take over while it runs. The idle tab closes automatically after a successful turn, and you can resume the conversation later. OpenCode and Antigravity are supported too.
 
 ## Install
 
@@ -30,13 +30,13 @@ Copy this into an assistant that can run commands on your Mac.
 
 ```text
 Please follow this guide to install Delegation on my Mac.
-https://raw.githubusercontent.com/4sa1ary9/Deleggation/main/INSTALL.md
+https://raw.githubusercontent.com/4sa1ary9/Delegation/main/INSTALL.md
 Use the GitHub Release if available. Verify the skill and all four commands, then tell me which agents are ready to use.
 ```
 
 ### Install manually
 
-You’ll need macOS, Python 3.10+ and Git. Check the [runtime requirements](docs/guide.en.md#download--install), download [delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Deleggation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) to your Downloads folder and run these commands in Terminal.
+You’ll need macOS, Python 3.10+ and Git. Check the [runtime requirements](docs/guide.en.md#download--install), download [delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) to your Downloads folder and run these commands in Terminal.
 
 ```bash
 base="$HOME/.local/share/delegation"

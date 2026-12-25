@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from agent_worker import (
-    JsonlTurn, Session, WAITING, db_rows, fail, recent_sessions, reverse_records, skill_entries, worker_parser,
+    JsonlTurn, Session, WAITING, api_error, db_rows, fail, recent_sessions, reverse_records, skill_entries, worker_parser,
 )
 
 CODEX_HOME = Path.home() / ".codex"
@@ -166,11 +166,13 @@ class CodexTurn(JsonlTurn):
                 if self.turn_id and payload.get("turn_id") not in (None, self.turn_id):
                     continue
                 if kind == "error" and not payload.get("will_retry"):
-                    return "error", payload.get("message") or "Codex error", None
+                    return api_error(payload.get("message") or "Codex error", payload.get("codex_error_info"))
                 if kind == "task_complete":
                     err = payload.get("error")
                     if err:
-                        return "error", err.get("message") if isinstance(err, dict) else str(err), None
+                        if isinstance(err, dict):
+                            return api_error(err.get("message") or "Codex error", err.get("codexErrorInfo"))
+                        return api_error(err)
                     return "complete", payload.get("last_agent_message") or self.text, None
                 if kind == "turn_aborted":
                     reason = payload.get("reason") or "turn_aborted"
@@ -209,10 +211,10 @@ class CodexSession(Session):
         self.async_ids = self.turn.async_ids
         return poll
 
-    def send(self, text, questions):
+    def prepare_send(self, text, questions):
         if questions and self.reply_id in self.turn.async_ids:
             text = f"[delegation-reply:{self.reply_id}] {text}"
-        return super().send(text, questions)
+        return super().prepare_send(text, questions)
 
     def idle(self):
         return session_is_idle(self.path)

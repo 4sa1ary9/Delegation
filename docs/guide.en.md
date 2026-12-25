@@ -21,8 +21,8 @@
 
 | Distribution | Requirements | Get it |
 | :-- | :-- | :-- |
-| **Release tarball** | macOS, Herdr TUI, Python 3.10+, Git | [Releases](https://github.com/4sa1ary9/Deleggation/releases) |
-| **Git clone** | Same as above | `git clone https://github.com/4sa1ary9/Deleggation.git` |
+| **Release tarball** | macOS, Herdr TUI, Python 3.10+, Git | [Releases](https://github.com/4sa1ary9/Delegation/releases) |
+| **Git clone** | Same as above | `git clone https://github.com/4sa1ary9/Delegation.git` |
 
 > **Choose an edition** · The `main` branch uses Herdr TUI. For Ghostty without Herdr, use the classic edition on the `ghostty` branch (0.1.0). Both editions install the same commands. Uninstall the old links before switching.
 
@@ -40,8 +40,8 @@
 Follow the [manual install steps](../README.en.md#install-manually) for a Release, or install from Git.
 
 ```bash
-git clone https://github.com/4sa1ary9/Deleggation.git
-cd Deleggation
+git clone https://github.com/4sa1ary9/Delegation.git
+cd Delegation
 ./scripts/install.sh --with-skill-links
 ```
 
@@ -114,7 +114,7 @@ codex-worker --scene review "$PWD" "Review the diff for regressions"
 
 ## Real-world scenarios
 
-The lead assistant owns the goal, trade-offs and verification. Small edits, already-localized bugs, and tasks that need frequent interface checks are usually done directly. When the user names a tool, delegate to that tool. Run two writers in separate working directories so they do not overwrite each other's files.
+The lead assistant owns the goal, trade-offs and verification. Small edits, already-localized bugs, and tasks that need frequent interface checks are usually done directly. When the user names a tool, delegate to that tool. Default to the lead session's workspace root, or the existing project root when there is no workspace, without creating extra directories for parallelism. Split parallel writes across non-overlapping file scopes.
 
 | Scene | When to use | How the lead verifies |
 | :-- | :-- | :-- |
@@ -140,7 +140,21 @@ opencode-worker --scene research "$PWD" "Compare local versions and official doc
 - **Read-only research**: use `opencode-worker --scene research` for version and implementation checks and require verifiable sources.
 - **Manual takeover**. Open the original tab and inspect progress. Check `--status` after a manual reply to avoid sending it twice.
 
-New read-only scenes default Codex to read-only and Claude to plan. Other CLIs keep their own permissions and rely on prompt instructions. Each scene compares Git HEAD, modified and untracked file state, size and mtime before and after the run. Review tasks include the changed-file list and tell the reviewer to inspect the full list when it exceeds 100 entries. Changes during a read-only run may come from manual edits or other processes. Outside Git the check is skipped, and it never recursively scans the whole directory. It cannot cover ignored files, external state, or edits reverted before the check.
+New read-only scenes default Codex to read-only, omit `--permission-mode` for Claude so it uses its own default mode, and keep the other workers' launch permissions while relying on prompt instructions. Each scene compares Git HEAD, modified and untracked file state, size and mtime before and after the run. Review tasks include the changed-file list and tell the reviewer to inspect the full list when it exceeds 100 entries. Changes during a read-only run may come from manual edits or other processes. Outside Git the check is skipped, and it never recursively scans the whole directory. It cannot cover ignored files, external state, or edits reverted before the check.
+
+### Subprojects and handoffs
+
+To review the `app` repository from a shared `~/Projects` workspace, run
+
+```bash
+claude-worker --task app-search --target app --scene review "$HOME/Projects" "Review the search changes"
+codex-worker --list --task app-search
+```
+
+- Local workers accept an absolute or workspace-relative `--target`. The directory must exist inside the workspace after resolving symlinks. The prompt names the target. Herdr grouping, the CLI working directory and permissions stay the same. Scene checks cover the entire Git repository containing the target. Check any enclosing repository separately. The first `work` turn reports pre-existing changes.
+- Group related sessions with `--task`. Use 1–64 lowercase ASCII letters, digits or hyphens, starting with a letter or digit. Run `--list --task <id> [workdir]` from any worker to search all four local workers. Results omit native titles and messages and show the 15 most recently updated state files by default. Use `--limit` for more.
+- `--resume` inherits both values. You can add a missing value, but cannot change an existing one. `--last` filters by any target or task ID provided. Use just the session ID to check, wait, watch or reply.
+- For handoffs, the lead can record goals, evidence, acceptance decisions and next steps in `~/.local/state/delegation/tasks/<id>/HANDOFF.md`. Workers track only the latest turn per session and leave the handoff file to the lead. Check execution results using the worker and session ID from the list.
 
 ## Continue & take over
 
@@ -159,8 +173,13 @@ claude-worker --last "$PWD" "Add one more edge case"
 - Run `--watch` in the background following the [skill's monitoring steps](../SKILL.md#本机委派期间持续监听). Each call returns one undelivered question, reminder or turn end. After receiving a question or reminder, attach the next watcher immediately. Delivery and send records store only IDs; bodies are read from the native session. A watcher can be reattached after it exits; there is no daemon.
 - `--status` shows all pending questions and reminders, even delivered ones. `--wait` keeps waiting for the first pending question or final result. Neither they nor task launch consume watch events; deduplication uses `SESSION_ID` with `QUESTION_ID` or `MESSAGE_ID`. At turn end, pending questions are marked `EXPIRED_QUESTION_ID` for reference. Each session tracks only its latest delegation.
 - With `--reply --question-id`, the command waits until that answer is confirmed and keeps the watch state. Without an ID it accepts only a single pending question and keeps the previous waiting behavior. It stops on multiple forms that cannot be selected precisely, stale questions, or a process identity mismatch. If sending is unconfirmed, inspect the original tab before retrying to avoid double submission.
-- `--close` closes the tab only after a successful turn when the original process is still verifiably idle; timeouts, questions and busy states keep the tab. `--skills` lists local skills.
+- After a successful turn the worker closes its own idle CLI. The Herdr server, other tabs and native history remain available. `--resume` restores the conversation in a new tab. Existing commands with `--close` still work.
+- `--watch` and `--wait` can also finish cleanup when they collect the result. `--status` only inspects. Pending questions, timeouts, failures, an identity mismatch, later input or an explicit Claude background task in this turn leave the tab open. No cleanup service runs after all observers exit. `--skills` lists local skills.
 - Saved launch flags are reused for continuation and do not track options toggled inside the TUI. Old records without flags cannot safely reuse a live tab. When resuming a closed old session for the first time, pass restricted permissions explicitly.
+
+Workers record each reply or live continuation before sending it. If the acknowledgement is lost, they check the native transcript for up to five seconds. On `UNCONFIRMED`, inspect the original tab. The worker blocks a second reply to the same question ID in this turn. Use `--wait` to collect a continuation that reached the CLI. If you confirm the input never arrived, handle it in the original tab.
+
+Login and model errors keep `STATUS=ERROR`. On stderr, `REASON=AUTH_REQUIRED` points to CLI login and `REASON=MODEL_UNAVAILABLE` to the model name or account access.
 
 | Exit code | Meaning and next step |
 | :-- | :-- |
@@ -184,11 +203,11 @@ Each worker inherits its CLI's own permission model:
 | Entry point | Default permissions | Read-only scenes (plan / consult / review / research) | How to adjust |
 | :-- | :-- | :-- | :-- |
 | `codex-worker` | `-s workspace-write -a never` | Defaults to `read-only` | `--readonly`, `--full`, `-s`, `-a`, `-m` |
-| `claude-worker` | `--permission-mode bypassPermissions` | Defaults to `plan` | `--permission-mode`, `-m` |
+| `claude-worker` | `--permission-mode bypassPermissions` | Omits `--permission-mode` (uses Claude's default mode), relies on instructions and Git checks | `--permission-mode`, `-m` |
 | `opencode-worker` | `--auto` enabled | Prompt instructions plus Git change checks, not a sandbox | `--no-auto` |
 | `agy-worker` | `--dangerously-skip-permissions` | Prompt instructions plus Git change checks, not a sandbox | `--mode plan`, `-m`, `-e` |
 
-CLI flags control permissions. Read-only scenes in OpenCode and Antigravity rely on instructions and an after-the-fact check. Review the diff and commit history.
+CLI flags control permissions. In read-only scenes, Claude omits `--permission-mode` to use its own default mode while OpenCode and Antigravity keep their worker launch flags; all three rely on instructions and an after-the-fact check. Review the diff and commit history.
 
 ### Local data
 
@@ -201,12 +220,12 @@ CLI flags control permissions. Read-only scenes in OpenCode and Antigravity rely
 ## Limitations
 
 - **macOS host**. Requires zsh and native macOS CLI storage paths. See the [SSH guide](../guides/remote.md) for remote hosts.
-- **Tied to local CLI formats.** New-session discovery, history listing and question parsing read each CLI's JSONL/SQLite/log formats; CLI upgrades that change those formats may require worker updates. `--list` only reflects local data the CLI already has.
+- **Tied to local CLI formats.** New-session discovery, history listing and question parsing read each CLI's JSONL/SQLite/log formats; CLI upgrades that change those formats may require worker updates. `--list` reads native history by default. Adding `--task` queries worker state instead.
 - **Interactive sessions.** Sign-in, hooks and permissions may need attention in the Herdr pane. Check the original pane after a timeout or interruption. The CLI may still be running.
 - **Watching**. Each `--watch` returns one event or the current result. Start it again after an event and reconcile with `--status` after interruptions. Only the latest delegated turn is tracked.
-- **Read-only checks are not a security boundary.** Git checks compare working-directory status metadata and can be defeated by concurrent edits, other processes, or edit-then-revert; they do not cover ignored files, external states or changes outside the working directory. For OpenCode and Antigravity, read-only behavior relies mainly on task instructions. The lead must verify results.
+- **Read-only checks are not a security boundary.** Git checks compare working-directory status metadata and can be defeated by concurrent edits, other processes, or edit-then-revert; they do not cover ignored files, external states or changes outside the working directory. For Claude, OpenCode and Antigravity, read-only behavior relies mainly on task instructions and after-the-fact checks (with Claude also subject to its default mode). The lead must verify results.
 - **Question and reply handling has edges.** Only parseable question forms are handled. Multiple forms that cannot be selected precisely, stale questions, process/tab identity mismatches or unconfirmed replies stop the command; inspect the original tab and never blindly resend.
-- **Isolate parallel writers.** Multiple workers writing in the same working directory can overwrite each other; run parallel writers in separate working directories.
+- **Avoid overlapping parallel writes.** Multiple writers sharing a working directory can overwrite each other if their edits touch the same files. Serialize tasks when scopes conflict or depend on one another.
 
 ## Packaging & releases
 

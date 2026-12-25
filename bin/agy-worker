@@ -9,11 +9,12 @@ import tempfile
 from urllib.parse import unquote
 from contextlib import closing
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import herdr_terminal as herdr
 from agent_worker import (
-    JsonlTurn, Session, WAITING, fail, load_session_state,
+    JsonlTurn, Session, WAITING, api_error, fail, load_session_state,
     recent_sessions, reverse_records, skill_entries, worker_parser,
 )
 
@@ -45,7 +46,7 @@ def turn_state(last: dict):
     if last.get("type") == "ERROR_MESSAGE":
         if re.search(r"API error \(attempt \d+\)", str(last.get("error"))):
             return WAITING
-        return "error", str(last.get("error") or "Antigravity error"), None
+        return api_error(last.get("error") or "Antigravity error")
     if last.get("status") == "CANCELED":
         return "aborted", "", None
     if last.get("type") != "PLANNER_RESPONSE" or last.get("status") != "DONE":
@@ -169,17 +170,17 @@ class AgySession(Session):
         last, had_input = last_step(self.path)
         return had_input and turn_state(last)[0] in ("complete", "aborted", "error")
 
-    def send(self, text, questions):
+    def prepare_send(self, text, questions):
         if questions:
             try:
                 keys = answer_keys(json.loads(questions), text)
             except ValueError as e:
                 fail(str(e))
-            return herdr.send(self.state, self.id, keys=keys)
+            return partial(herdr.send, self.state, self.id, keys=keys)
         # A literal newline blocks submission in agy's live input box.
         if "\n" in text.rstrip("\n"):
             text = "按以下 JSON 字符串解码后的原文执行，保留换行与缩进 " + json.dumps(text, ensure_ascii=False)
-        return super().send(text, questions)
+        return super().prepare_send(text, questions)
 
     def start(self, prompt, settings):
         flags = ["--mode", settings["mode"]] if settings["mode"] else ["--dangerously-skip-permissions"]

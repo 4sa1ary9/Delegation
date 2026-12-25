@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/4sa1ary9/Deleggation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
+  <a href="https://github.com/4sa1ary9/Delegation/releases"><img alt="Releases" src="https://img.shields.io/badge/GitHub-Releases-2E407D?style=flat-square&amp;logo=github"></a>
   <img alt="macOS" src="https://img.shields.io/badge/macOS-111111?style=flat-square&logo=apple&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white">
 </p>
@@ -20,7 +20,7 @@ Claude Code 写完一个功能，你想让 Codex 再看一遍，直接在原来�
 
 > 让 Codex 帮我看看这次改动。任务取消后再打开项目，还能接着做吗？
 
-**Delegation** 会启动 Codex，把它的提问和审查结果带回 Claude Code。你也可以随时接手 Codex 的会话，直接跟它聊。
+**Delegation** 会启动 Codex，把它的提问和审查结果带回 Claude Code。运行中可以接手对话。任务成功后，空闲的终端标签页会自动关闭，之后还能续接原会话。
 
 支持 Codex、Claude Code、OpenCode 和 Antigravity。
 
@@ -32,13 +32,13 @@ Claude Code 写完一个功能，你想让 Codex 再看一遍，直接在原来�
 
 ```text
 请按下面的安装指南帮我装好 Delegation。
-https://raw.githubusercontent.com/4sa1ary9/Deleggation/main/INSTALL.md
+https://raw.githubusercontent.com/4sa1ary9/Delegation/main/INSTALL.md
 优先从 GitHub Release 安装。装好后检查 Skill 和四个命令，告诉我哪些 Agent 现在能用。
 ```
 
 ### 手动安装
 
-需要 macOS、Python 3.10+ 和 Git。确认[运行条件](docs/guide.md#下载与安装)后，将 [delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Deleggation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) 保存到“下载”文件夹，再在终端运行下面的命令。
+需要 macOS、Python 3.10+ 和 Git。确认[运行条件](docs/guide.md#下载与安装)后，将 [delegation-0.2.0.tar.gz](https://github.com/4sa1ary9/Delegation/releases/download/v0.2.0/delegation-0.2.0.tar.gz) 保存到“下载”文件夹，再在终端运行下面的命令。
 
 ```bash
 base="$HOME/.local/share/delegation"

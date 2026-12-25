@@ -16,6 +16,7 @@ import time
 import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -25,17 +26,42 @@ from worker_scenes import audit, brief, snapshot
 # Workers are named <agent>-worker: the name gives the agent binary and the state directory.
 PROG = Path(sys.argv[0]).name
 AGENT_BIN = PROG.removesuffix("-worker")
-AGENT = {"codex": "Codex", "claude": "Claude Code", "opencode": "OpenCode", "agy": "Antigravity"}.get(AGENT_BIN)
+AGENTS = {"codex": "Codex", "claude": "Claude Code", "opencode": "OpenCode", "agy": "Antigravity"}
+AGENT = AGENTS.get(AGENT_BIN)
 EXIT_NEEDS_INPUT = 20
 STATE_DIR = Path.home() / ".local" / "state" / PROG
 
 
-def load_session_state(session_id: str) -> dict:
+def load_session_state(session_id: str, directory=None) -> dict:
+    path = (directory or STATE_DIR) / f"{session_id}.json"
     try:
-        data = json.loads((STATE_DIR / f"{session_id}.json").read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def list_task(task, workdir, limit):
+    root = os.path.realpath(os.path.expanduser(workdir)) if workdir else None
+    rows = []
+    for agent in AGENTS:
+        directory = STATE_DIR.parent / f"{agent}-worker"
+        for path in directory.glob("*.json"):
+            if path.is_symlink() or not path.is_file():
+                continue
+            state = load_session_state(path.stem, directory)
+            cwd = state.get("workdir")
+            if state.get("task") != task or not cwd or (root and cwd != root):
+                continue
+            scene = state.get("scene") or "chat"
+            target = f"  target={state['target']!r}" if state.get("target") else ""
+            rows.append((path.stat().st_mtime_ns, f"{agent}-worker  {path.stem}  {scene}  {cwd!r}{target}"))
+    if not rows:
+        print(f"No worker sessions found for task {task}.")
+    for _, line in sorted(rows, reverse=True)[:limit]:
+        print(line)
+    if len(rows) > limit:
+        print(f"Showing {limit} of {len(rows)} sessions. Increase --limit to see more.", file=sys.stderr)
 
 
 def save_session_state(session_id: str, data: dict) -> None:
@@ -75,26 +101,32 @@ def is_pid_alive(pid: int) -> bool:
 def stop_process(pid: int) -> None:
     try:
         os.kill(pid, signal.SIGTERM)
-    except OSError:
+    except ProcessLookupError:
         return
     for _ in range(20):
         if not is_pid_alive(pid):
-            break
+            return
         time.sleep(0.1)
+    if is_pid_alive(pid):
+        print(f"{AGENT} is still running after SIGTERM (pid {pid}).", file=sys.stderr)
+
+
+def bound_pane(session_id, state):
+    pid = state["pid"]
+    if pid <= 1 or "herdr" not in state:
+        return None
+    proc = subprocess.run(["ps", "-p", str(pid), "-o", "tty=,comm="], capture_output=True, text=True)
+    fields = proc.stdout.strip().split(maxsplit=1)
+    if len(fields) != 2 or Path(fields[1]).name != AGENT_BIN:
+        return None
+    return herdr.check_binding(state, session_id)
 
 
 def find_session_process(session_id: str, state: dict):
     """Resume only our own foreground process. Never take over another matching CLI."""
     pid, terminal = state.get("pid"), state.get("terminal_id")
     if pid and terminal and is_pid_alive(pid):
-        proc = subprocess.run(["ps", "-p", str(pid), "-o", "tty=,comm="], capture_output=True, text=True)
-        fields = proc.stdout.strip().split(maxsplit=1)
-        if len(fields) != 2 or Path(fields[1]).name != AGENT_BIN:
-            return None
-        if "herdr" not in state:
-            return None
-        herdr.check_binding(state, session_id)
-        return pid, terminal
+        return (pid, terminal) if bound_pane(session_id, state) else None
     # A separately resumed CLI can still own the session after the original PID exits.
     proc = subprocess.run(["pgrep", "-f", session_id], capture_output=True, text=True)
     for value in proc.stdout.split():
@@ -105,9 +137,10 @@ def find_session_process(session_id: str, state: dict):
 
 
 def worker_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=PROG, description=f"Run interactive {AGENT} CLI in Herdr TUI.")
+    parser = argparse.ArgumentParser(prog=PROG, description=f"Run interactive {AGENT} in Herdr TUI. "
+                                     "The worker exits the idle CLI after a successful turn.")
     action = parser.add_mutually_exclusive_group()
-    action.add_argument("--list", action="store_true", help=f"List recent {AGENT} sessions (optional workdir)")
+    action.add_argument("--list", action="store_true", help=f"List recent {AGENT} sessions (optional workdir), or all workers with --task")
     parser.add_argument("--limit", type=int, default=15, help="Max sessions for --list (default: 15)")
     action.add_argument("--skills", action="store_true", help=f"List installed {AGENT} skills and extensions")
     action.add_argument("--resume", metavar="SESSION_ID", help=f"Resume an existing {AGENT} session")
@@ -118,9 +151,10 @@ def worker_parser() -> argparse.ArgumentParser:
     action.add_argument("--watch", metavar="SESSION_ID", help="Wait for the next undelivered question, message or turn end")
     parser.add_argument("--question-id", help="Reply only to this pending ID and return once acknowledged")
     parser.add_argument("--scene", choices=["plan", "consult", "work", "review", "research"])
+    parser.add_argument("--target", help="Task directory inside workdir, used for scene Git checks")
+    parser.add_argument("--task", help="Group sessions by ID (1-64 lowercase letters, digits or hyphens, e.g. app-search)")
     parser.add_argument("-o", "--output", metavar="FILE", help="Write final reply to file")
-    parser.add_argument("--close", action="store_true",
-                        help=f"Close the {AGENT} process automatically after the turn completes")
+    parser.add_argument("--close", action="store_true", help=argparse.SUPPRESS)  # Legacy spelling of the default.
     parser.add_argument("--timeout", type=int, default=1800,
                         help="Maximum seconds to wait for turn completion (default: 1800)")
     parser.add_argument("args", nargs="*", help="Positional args: <workdir> <prompt> (or <answer> for --reply)")
@@ -131,6 +165,13 @@ def parse_args(parser: argparse.ArgumentParser):
     ns = parser.parse_args()
     if ns.limit < 1 or ns.timeout < 1:
         parser.error("--limit and --timeout must be positive")
+    if ns.task is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", ns.task):
+        parser.error("task ID must start with a lowercase letter or digit and use 1-64 lowercase letters, digits or hyphens")
+    if ns.target is not None and (ns.list or not ns.target):
+        parser.error("--target requires a nonempty directory on a new or resumed task")
+    if (ns.target or ns.task) and (ns.reply or ns.status or ns.wait or ns.watch
+                                   or ns.skills or getattr(ns, "models", False)):
+        parser.error("--target and --task cannot change an existing turn or be used with skills or models")
     if ns.question_id is not None and (not ns.reply or not ns.question_id or ns.close or ns.output):
         parser.error("--question-id requires --reply without --close or --output")
     sid = next((x for x in (ns.resume, ns.reply, ns.status, ns.wait, ns.watch) if x is not None), None)
@@ -213,6 +254,17 @@ def read_answer(ns) -> str:
     return read_text(ns.args[0], "reply")
 
 
+def resolve_target(workdir, target):
+    root = Path(workdir).resolve()
+    try:
+        path = (root / os.path.expanduser(target)).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        fail(f"cannot resolve --target: {exc}")
+    if not path.is_relative_to(root) or not path.is_dir():
+        fail("--target must be an existing directory inside workdir")
+    return str(path)
+
+
 def read_request(parser, ns, query_sessions) -> tuple[str, str, str | None]:
     if len(ns.args) != 2:
         parser.print_usage(sys.stderr)
@@ -223,8 +275,13 @@ def read_request(parser, ns, query_sessions) -> tuple[str, str, str | None]:
     prompt = read_text(ns.args[1], "prompt")
     sid = ns.resume
     if ns.last and not sid:
+        if getattr(ns, "target", None):
+            ns.target = resolve_target(workdir, ns.target)
         for row in query_sessions(workdir, 200):
-            saved = load_session_state(row[0]).get("workdir")
+            state = load_session_state(row[0])
+            if any(getattr(ns, key, None) and getattr(ns, key) != state.get(key) for key in ("task", "target")):
+                continue
+            saved = state.get("workdir")
             if saved and os.path.realpath(saved) == os.path.realpath(workdir):
                 sid = row[0]
                 break
@@ -259,6 +316,22 @@ def reverse_records(path: Path):
 
 
 WAITING = (None, None, None)
+
+
+def api_error(message, code=None):
+    """Only classify provider errors. A truncated assistant reply can discuss the same terms."""
+    text = str(message)
+    reason = None
+    if code == "unauthorized" or re.search(
+            r"\b(?:unauthorized|not logged in|authentication required|invalid api key)\b|未登录|登录已过期", text, re.I):
+        reason = "AUTH_REQUIRED"
+    elif code == "modelNotFound" or re.search(
+            r"\b(?:model_not_found|unsupported model|model (?:not found|is not supported))\b|模型不存在", text, re.I):
+        reason = "MODEL_UNAVAILABLE"
+    elif code in ("usageLimitExceeded", "rateLimitExceeded") or re.search(
+            r"quota|usage limit|rate.limit|额度|用量上限", text, re.I):
+        reason = "QUOTA"
+    return "error", text, reason
 
 
 class JsonlTurn:
@@ -319,6 +392,7 @@ class Session:
         self.events = {}
         self.reply_id = None
         self.reply_poll = None
+        self.uncertain = False
         self.subscription = None
         self.startup = None
 
@@ -388,13 +462,38 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
         self.events = self.turn.events
         return self.turn.poll
 
-    def send(self, text, questions):
-        return herdr.send(self.state, self.id, text=text.rstrip("\n"), answering=bool(questions))
+    def prepare_send(self, text, questions):
+        return partial(herdr.send, self.state, self.id, text=text.rstrip("\n"), answering=bool(questions))
+
+    def send_live(self, prompt, questions, previous):
+        self.state.update(herdr=previous["herdr"], terminal_id=self.terminal, pid=self.pid)
+        send = self.prepare_send(prompt, questions)
+        if self.reply_id:
+            self.state["sent"] = [*previous.get("sent", []), self.reply_id]
+        else:
+            self.state["pending_input"] = True
+        # Record the attempt under the session lock before the first external write.
+        save_session_state(self.id, self.state)
+        try:
+            self.uncertain = not send()
+        except herdr.NotSent:
+            self.state = previous
+            save_session_state(self.id, previous)
+            raise
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            self.uncertain = True
+            # TimeoutExpired includes the entire form answer in its command.
+            detail = str(exc) if isinstance(exc, OSError) else "form submission timed out"
+            print(f"Input unconfirmed ({detail or type(exc).__name__}). Checking the transcript.", file=sys.stderr)
+        if not self.reply_id and not self.uncertain:
+            del self.state["pending_input"]
+            save_session_state(self.id, self.state)
+        print(f"SESSION_ID={self.id}", file=sys.stderr, flush=True)
 
     def busy(self, reason):
         fail(f"STATUS=BUSY\n{reason}\nSESSION_ID={self.id}", 21)
 
-    def check_binding(self):
+    def binding_error(self):
         if AGENT_BIN == "opencode":
             path = Path.home() / f".vibe-island/run/viewers/opencode-v2-{self.pid}.json"
             key = "showing"
@@ -407,9 +506,38 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
             try:
                 record = json.loads(path.read_text())
             except (OSError, ValueError):
-                self.busy("cannot read active session identity")
-            if record.get(key) != self.id:
-                self.busy("the terminal switched to another session")
+                return "cannot read active session identity"
+            if not isinstance(record, dict) or record.get(key) != self.id:
+                return "the terminal switched to another session"
+
+    def still_our_turn(self, ref):
+        if not self.idle():
+            return False
+        # A human may have finished a later turn before --wait found our result.
+        tail = self.reader(self.path, self.turn.offset)
+        tail.poll()
+        return not tail.has_input and tail.offset == self.cursor()
+
+    def close_if_idle(self, ref):
+        if not self.pid or not self.terminal or not is_pid_alive(self.pid):
+            return
+        if (self.pid, self.terminal) != (self.state.get("pid"), self.state.get("terminal_id")):
+            return
+        try:
+            pane = bound_pane(self.id, self.state)
+            # Herdr may still show working briefly after the native result is written.
+            for _ in range(10):
+                if not pane or pane.get("agent_status") != "working":
+                    break
+                time.sleep(.2)
+                pane = herdr.check_binding(self.state, self.id)
+            if not pane or pane.get("agent_status") in ("blocked", "working"):
+                return
+            if self.binding_error() or not self.still_our_turn(ref):
+                return
+            stop_process(self.pid)
+        except (OSError, sqlite3.Error, KeyError, ValueError) as exc:
+            print(f"Could not close {AGENT} safely: {exc}", file=sys.stderr)
 
     def submit(self, workdir, prompt):
         ns = self.ns
@@ -433,7 +561,8 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
                 self.pid, self.terminal = live
                 if not self.terminal or self.terminal != previous.get("terminal_id") or self.pid != previous.get("pid"):
                     self.busy("cannot verify the original terminal")
-                self.check_binding()
+                if error := self.binding_error():
+                    self.busy(error)
                 if settings != previous.get("settings"):
                     self.busy("live options differ or are unknown, close the idle tab before changing them")
             elif self.pid and is_pid_alive(self.pid):
@@ -455,38 +584,54 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
                 if len(pending) > 1 and not set(pending).issubset(getattr(self, "async_ids", ())):
                     fail("multiple interactive forms, inspect the original tab")
                 if question_ref in previous.get("sent", []):
-                    fail("reply already sent, check --status and the original tab before taking over")
+                    fail("reply already attempted, check --status and the original tab before taking over")
                 questions = pending[question_ref]
-            elif live and (not self.idle() or ("cursor" in previous and self.cursor() == previous["cursor"])):
-                self.busy("turn still active, use --status or --wait")
+            elif live:
+                if previous.get("pending_input"):
+                    self.busy("previous input unconfirmed, use --wait or inspect the original tab")
+                if not self.idle() or ("cursor" in previous and self.cursor() == previous["cursor"]):
+                    self.busy("turn still active, use --status or --wait")
         if scene and scene != "work" and not previous.get("settings"):
             if AGENT_BIN == "codex" and ns.sandbox is None:
                 settings["sandbox"] = "read-only"
             elif AGENT_BIN == "claude" and ns.permission_mode is None:
-                settings["permission_mode"] = "plan"
+                settings["permission_mode"] = None
         self.workdir = os.path.realpath(workdir)
         rounds = previous.get("rounds", 0) if scene == previous.get("scene") else 0
-        if not ns.reply:
+        if ns.reply:
+            self.reply_id = question_ref
+            self.state = previous.copy()
+        else:
+            target = getattr(ns, "target", None) or previous.get("target")
+            task = getattr(ns, "task", None) or previous.get("task")
+            if target:
+                target = resolve_target(self.workdir, target)
+                if previous.get("target", target) != target:
+                    fail("session target mismatch")
+                print(f"TARGET={target!r}", file=sys.stderr)
+            if previous.get("task", task) != task:
+                fail("session task mismatch")
             if scene == "review" and rounds >= 2:
                 fail("review and recheck already completed, start a new review for new changes")
             rounds += 1
-        before = previous.get("before") if ns.reply else snapshot(self.workdir) if scene else None
-        if scene and not ns.reply:
-            prompt = brief(scene, prompt, before, rounds > 1)
-            if before is None:
-                print("No Git snapshot available, check changes manually.", file=sys.stderr)
-        if ns.reply:
-            self.reply_id = question_ref
-            self.state.setdefault("sent", []).append(question_ref)
-        else:
+            before = snapshot(target or self.workdir) if scene else None
+            if scene:
+                prompt = brief(scene, prompt, before, rounds > 1)
+                if before is None:
+                    print("No Git snapshot available, check changes manually.", file=sys.stderr)
+                elif scene == "work" and rounds == 1 and before["changes"]:
+                    print(f"Pre-existing Git changes in {before['root']!r} ({len(before['changes'])})", file=sys.stderr)
+            if target:
+                prompt = f"任务目录 {target!r}，仅用于定位，不改变授权范围。\n\n{prompt}"
             self.state = dict(workdir=self.workdir, cursor=self.cursor() if self.id else 0,
                               settings=settings, scene=scene, rounds=rounds, before=before,
-                              token=uuid.uuid4().hex, delivered=[], sent=[])
+                              token=uuid.uuid4().hex, delivered=[], sent=[], auto_close=True)
+            if target:
+                self.state["target"] = target
+            if task:
+                self.state["task"] = task
         if live:
-            self.state.update(herdr=previous["herdr"], terminal_id=self.terminal, pid=self.pid)
-            if not self.send(prompt, questions):
-                fail(f"input not confirmed, check original terminal before retrying\nSESSION_ID={self.id}", 1)
-            self.save()
+            self.send_live(prompt, questions, previous)
         else:
             self.start(prompt, settings)
 
@@ -528,7 +673,7 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
     def observe(self):
         ns = self.ns
         watch = getattr(ns, "watch", None)
-        reply_id = getattr(ns, "question_id", None)
+        reply_id = self.reply_id if self.uncertain else getattr(ns, "question_id", None)
         if ns.status or ns.wait or watch:
             if "herdr" in self.state:
                 print(f"HERDR_PANE_ID={self.state['herdr']['pane']}", file=sys.stderr, flush=True)
@@ -555,6 +700,11 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
                 candidate, since = (status, ref), now
             if status in ("complete", "error", "aborted"):
                 break
+            if (self.uncertain and not reply_id) or (ns.status and self.state.get("pending_input")):
+                if status or self.events or self.turn_started():
+                    self.uncertain = False
+                elif ns.status or now >= min(deadline, started + 5):
+                    fail(f"STATUS=UNCONFIRMED\nCheck the tab, do not resend.\nSESSION_ID={self.id}", 1)
             if self.startup:
                 if status or self.events or self.turn_started():
                     self.startup = None
@@ -590,11 +740,11 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
                 break
             if self.pid and not is_pid_alive(self.pid):
                 time.sleep(0.3)
-                status, message, _ = poll()
+                status, message, ref = poll()
                 if status == "end_turn_candidate":
                     status = "complete"
                 if status not in ("complete", "aborted", "error"):
-                    status, message = "error", f"{AGENT} closed before completing the turn"
+                    status, message, ref = "error", f"{AGENT} closed before completing the turn", None
                 break
             if refresh:
                 refresh = False
@@ -629,15 +779,23 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
 
         if status == "complete" and not (message or "").strip():
             status, message = "error", "no final answer recorded"
-        if status == "error" and re.search(r"quota|usage limit|rate.limit|额度|用量上限", str(message), re.I):
-            status = "quota"
+        if status == "error":
+            if ref == "QUOTA":
+                status = "quota"
+            elif ref == "AUTH_REQUIRED":
+                print("REASON=AUTH_REQUIRED\nCheck the CLI login before retrying.", file=sys.stderr)
+            elif ref == "MODEL_UNAVAILABLE":
+                print("REASON=MODEL_UNAVAILABLE\nCheck the configured model and account access.", file=sys.stderr)
         warnings = self.state.get("warnings")
         if warnings is None:
-            warnings = audit(self.state["scene"], self.state["before"], self.state["workdir"])
-        if not ns.status and (ns.close or (status != "complete" and not self.state.get("failure"))
-                              or self.state["before"] is not None):
+            warnings = audit(self.state["scene"], self.state["before"], self.state.get("target") or self.state["workdir"])
+        if not ns.status and (self.state.get("auto_close") or self.state.get("pending_input")
+                              or self.state["before"] is not None or (status != "complete" and not self.state.get("failure"))):
             with session_lock(self.id, wait=True):
                 self.reload_turn()
+                # Launch, reply and watch can all observe the same completion.
+                close = self.state.pop("auto_close", False)
+                self.state.pop("pending_input", None)
                 if self.state["before"] is not None:
                     self.state.update(warnings=warnings, before=None)
                 if status != "complete" and not self.state.get("failure"):
@@ -645,11 +803,8 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
                     if status == "quota":
                         self.state["quota_until"] = time.time() + 300
                 save_session_state(self.id, self.state)
-                if ns.close and status == "complete" and self.pid and is_pid_alive(self.pid):
-                    live = find_session_process(self.id, self.state)
-                    if live == (self.pid, self.terminal) and self.terminal and self.idle():
-                        self.check_binding()
-                        stop_process(self.pid)
+                if close and status == "complete":
+                    self.close_if_idle(ref)
         for warning in warnings:
             print(warning, file=sys.stderr)
         if status == "complete" and ns.output and not ns.status:
@@ -678,6 +833,11 @@ exec {shlex.join(command)} "$PROMPT_CONTENT"{suffix}
             print("\n".join(skills()) or f"No {AGENT} skills found.")
             return 0
         if ns.list:
+            if ns.task:
+                if len(ns.args) > 1:
+                    parser.error("--list --task accepts at most one workdir")
+                list_task(ns.task, ns.args[0] if ns.args else None, ns.limit)
+                return 0
             rows = query_sessions(ns.args[0] if ns.args else None, ns.limit)
             if not rows:
                 print(f"No {AGENT} sessions found.")

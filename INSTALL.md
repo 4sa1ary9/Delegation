@@ -1,6 +1,6 @@
 # 用 Agent 安装 Delegation
 
-在当前用户的 Mac 上安装 Herdr 版 Delegation，注册 Skill 和四个 Worker。请用用户的语言汇报结果。项目叫 Delegation，GitHub 仓库名是 [4sa1ary9/Deleggation](https://github.com/4sa1ary9/Deleggation)。
+在当前用户的 Mac 上安装 Herdr 版 Delegation，注册 Skill 和四个 Worker。请用用户的语言汇报结果。项目叫 Delegation，GitHub 仓库名是 [4sa1ary9/Delegation](https://github.com/4sa1ary9/Delegation)。
 
 ## 1. 先看本机已有的环境
 
@@ -11,14 +11,14 @@
 
 ## 2. 安装
 
-确认目标解压目录还不存在，避免覆盖已有文件。从 [GitHub Releases](https://github.com/4sa1ary9/Deleggation/releases) 选择最新的稳定版（v0.2.0 或更新）。下载 Assets 中的 `delegation-<版本>.tar.gz`。下面以 `v0.2.0` 为例，下载前核对标签和附件名称。解压目录是程序的安装位置，需要长期保留。
+确认目标解压目录还不存在，避免覆盖已有文件。从 [GitHub Releases](https://github.com/4sa1ary9/Delegation/releases) 选择最新的稳定版（v0.2.0 或更新）。下载 Assets 中的 `delegation-<版本>.tar.gz`。下面以 `v0.2.0` 为例，下载前核对标签和附件名称。解压目录是程序的安装位置，需要长期保留。
 
 ```bash
 version=0.2.0
 base="$HOME/.local/share/delegation"
 archive="delegation-$version.tar.gz"
 mkdir -p "$base" &&
-curl -fL "https://github.com/4sa1ary9/Deleggation/releases/download/v$version/$archive" -o "$base/$archive" &&
+curl -fL "https://github.com/4sa1ary9/Delegation/releases/download/v$version/$archive" -o "$base/$archive" &&
 tar -xzkf "$base/$archive" -C "$base" &&
 "$base/delegation-$version/scripts/install.sh" --with-skill-links
 ```
@@ -27,7 +27,7 @@ tar -xzkf "$base/$archive" -C "$base" &&
 
 ```bash
 src="$HOME/.local/share/delegation/main"
-git clone --depth 1 --branch main https://github.com/4sa1ary9/Deleggation.git "$src" &&
+git clone --depth 1 --branch main https://github.com/4sa1ary9/Delegation.git "$src" &&
 "$src/scripts/install.sh" --with-skill-links
 ```
 

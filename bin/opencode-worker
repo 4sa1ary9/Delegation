@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 
 from agent_worker import (
-    Session, WAITING, db_rows, fail, recent_sessions, skill_entries, visible_entries, worker_parser,
+    Session, WAITING, api_error, db_rows, fail, recent_sessions, skill_entries, visible_entries, worker_parser,
 )
 
 OPENCODE_CONFIG_DIR = Path.home() / ".config" / "opencode"
@@ -73,7 +73,7 @@ def parse_turn_state(db, session_id: str, start_seq: int, events=None):
     result = part_data(idle[0])
     outcome = result.get("outcome")
     if outcome in ("error", "failed") and result.get("error"):
-        return "error", str(result["error"]), None
+        return api_error(result["error"])
 
     # Stop after the newest assistant message with nonempty text.
     parts = db.execute("""
@@ -96,7 +96,7 @@ def parse_turn_state(db, session_id: str, start_seq: int, events=None):
         return "error", reply or f"[{outcome}]", None
     if outcome == "aborted":
         return "aborted", reply or "[aborted]", None
-    return "complete", reply, None
+    return "complete", reply, idle[1]
 
 
 def form_answer(form, questions, text):
@@ -134,9 +134,9 @@ class OpenCodeSession(Session):
             fail(f"session not found: {self.id}")
         return rows[0][0]
 
-    def send(self, text, questions):
+    def prepare_send(self, text, questions):
         if not questions:
-            return super().send(text, questions)
+            return super().prepare_send(text, questions)
         endpoint = f"/api/session/{self.id}/form"
         try:
             result = subprocess.run(["opencode", "api", "GET", endpoint], cwd=self.workdir,
@@ -146,15 +146,23 @@ class OpenCodeSession(Session):
                 fail("no unique active form, check the original tab")
             form = forms[0]
             answer = form_answer(form, json.loads(questions)["questions"], text)
-            result = subprocess.run(["opencode", "api", "POST", f"{endpoint}/{form['id']}/reply",
-                                     "--data", json.dumps({"answer": answer})], cwd=self.workdir,
-                                    capture_output=True, timeout=10)
-            return result.returncode == 0
+            command = ["opencode", "api", "POST", f"{endpoint}/{form['id']}/reply",
+                       "--data", json.dumps({"answer": answer})]
         except (subprocess.SubprocessError, ValueError, KeyError, TypeError):
             fail("could not confirm OpenCode form, check the original tab", 1)
 
+        def submit_form():
+            return subprocess.run(command, cwd=self.workdir, capture_output=True, timeout=10).returncode == 0
+
+        return submit_form
+
     def idle(self):
         return latest_message(self.id)[1] == "idle"
+
+    def still_our_turn(self, ref):
+        last = self.db.execute("SELECT seq, type FROM session_message WHERE session_id=? ORDER BY seq DESC LIMIT 1",
+                               (self.id,)).fetchone()
+        return last == (ref, "idle")
 
     def cursor(self):
         seq, kind = latest_message(self.id)
